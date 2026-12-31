@@ -11,6 +11,8 @@ import {
   VStack,
 } from "@chakra-ui/react";
 
+import { DEFAULT_CHAT_MAX_MESSAGE_LENGTH } from "@/lib/validation/chat";
+
 interface ChatBubble {
   id: string;
   role: "user" | "assistant";
@@ -40,6 +42,7 @@ export function Chat() {
     setMessages((prev) => [...prev, { id: optimisticId, role: "user", content: text }]);
     setIsSending(true);
 
+    let safeServerError: string | null = null;
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -56,7 +59,8 @@ export function Chat() {
       } | null;
 
       if (!res.ok || !data?.message || !data.conversationId) {
-        throw new Error(data?.error || "Request failed");
+        safeServerError = typeof data?.error === "string" ? data.error : null;
+        throw new Error(safeServerError || "Request failed");
       }
 
       setConversationId(data.conversationId);
@@ -68,7 +72,7 @@ export function Chat() {
       // Remove the unsent optimistic bubble and restore the draft so the user can retry.
       setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
       setInput(text);
-      setError("Could not send your message. Please try again.");
+      setError(safeServerError ?? "Could not send your message. Please try again.");
     } finally {
       setIsSending(false);
     }
@@ -160,25 +164,31 @@ export function Chat() {
       ) : null}
 
       <form onSubmit={handleSubmit} style={{ width: "100%" }}>
-        <HStack gap={2} align="stretch">
-          <Input
-            flex={1}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Type your message…"
-            aria-label="Chat message"
-            size="lg"
-            disabled={isSending}
-          />
-          <Button
-            type="submit"
-            colorPalette="blue"
-            size="lg"
-            disabled={isSending || input.trim().length === 0}
-          >
-            Send
-          </Button>
-        </HStack>
+        <VStack align="stretch" gap={1}>
+          <HStack gap={2} align="stretch">
+            <Input
+              flex={1}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Type your message…"
+              aria-label="Chat message"
+              size="lg"
+              maxLength={DEFAULT_CHAT_MAX_MESSAGE_LENGTH}
+              disabled={isSending}
+            />
+            <Button
+              type="submit"
+              colorPalette="blue"
+              size="lg"
+              disabled={isSending || input.trim().length === 0}
+            >
+              Send
+            </Button>
+          </HStack>
+          <Text fontSize="xs" color="fg.muted" textAlign="right">
+            {input.length}/{DEFAULT_CHAT_MAX_MESSAGE_LENGTH}
+          </Text>
+        </VStack>
       </form>
     </VStack>
   );

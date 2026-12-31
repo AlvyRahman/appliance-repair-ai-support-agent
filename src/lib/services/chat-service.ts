@@ -54,11 +54,13 @@ export async function runChatTurn(params: {
   conversationId: string;
   message: string;
   model?: LanguageModel;
+  clientHash?: string;
 }): Promise<{ reply: string; usedFallback: boolean }> {
   await saveMessage({
     conversationId: params.conversationId,
     role: "user",
     content: params.message,
+    metadata: params.clientHash ? { client_hash: params.clientHash } : {},
   });
 
   const history = await loadRecentMessages(

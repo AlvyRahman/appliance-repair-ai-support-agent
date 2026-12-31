@@ -45,10 +45,25 @@ const conversationCookieEnvSchema = z.object({
     .min(32, "Must be at least 32 characters (generate with `openssl rand -hex 32`)"),
 });
 
+function positiveIntWithDefault(defaultValue: number) {
+  return z.preprocess(
+    (value) => (value === undefined || value === "" ? undefined : Number(value)),
+    z.number().int().positive().default(defaultValue),
+  );
+}
+
+const chatLimitEnvSchema = z.object({
+  CHAT_MAX_MESSAGE_LENGTH: positiveIntWithDefault(2000),
+  CHAT_RATE_LIMIT_IP_MAX: positiveIntWithDefault(40),
+  CHAT_RATE_LIMIT_CONVERSATION_MAX: positiveIntWithDefault(20),
+  CHAT_RATE_LIMIT_WINDOW_MINUTES: positiveIntWithDefault(10),
+});
+
 export type SupabaseServerEnv = z.infer<typeof supabaseEnvSchema>;
 export type ModelEnv = z.infer<typeof modelEnvSchema>;
 export type BusinessClockEnv = z.infer<typeof businessClockEnvSchema>;
 export type ConversationCookieEnv = z.infer<typeof conversationCookieEnvSchema>;
+export type ChatLimitEnv = z.infer<typeof chatLimitEnvSchema>;
 
 function parseOrThrow<T>(schema: z.ZodType<T>, source: NodeJS.ProcessEnv, label: string): T {
   const parsed = schema.safeParse(source);
@@ -77,15 +92,25 @@ export function getConversationCookieEnv(): ConversationCookieEnv {
   return parseOrThrow(conversationCookieEnvSchema, process.env, "conversation cookie");
 }
 
+export function getConversationCookieSecret(): string {
+  return getConversationCookieEnv().CONVERSATION_COOKIE_SECRET;
+}
+
+export function getChatLimitEnv(): ChatLimitEnv {
+  return parseOrThrow(chatLimitEnvSchema, process.env, "chat limit");
+}
+
 /** Validates all required server-only environment variables at once. */
 export function validateServerEnv(): SupabaseServerEnv &
   ModelEnv &
   BusinessClockEnv &
-  ConversationCookieEnv {
+  ConversationCookieEnv &
+  ChatLimitEnv {
   return {
     ...getSupabaseServerEnv(),
     ...getModelEnv(),
     ...getBusinessClockEnv(),
     ...getConversationCookieEnv(),
+    ...getChatLimitEnv(),
   };
 }
