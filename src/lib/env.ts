@@ -39,9 +39,16 @@ const businessClockEnvSchema = z.object({
     .default("09:00"),
 });
 
+const conversationCookieEnvSchema = z.object({
+  CONVERSATION_COOKIE_SECRET: z
+    .string()
+    .min(32, "Must be at least 32 characters (generate with `openssl rand -hex 32`)"),
+});
+
 export type SupabaseServerEnv = z.infer<typeof supabaseEnvSchema>;
 export type ModelEnv = z.infer<typeof modelEnvSchema>;
 export type BusinessClockEnv = z.infer<typeof businessClockEnvSchema>;
+export type ConversationCookieEnv = z.infer<typeof conversationCookieEnvSchema>;
 
 function parseOrThrow<T>(schema: z.ZodType<T>, source: NodeJS.ProcessEnv, label: string): T {
   const parsed = schema.safeParse(source);
@@ -66,11 +73,19 @@ export function getBusinessClockEnv(): BusinessClockEnv {
   return parseOrThrow(businessClockEnvSchema, process.env, "business clock");
 }
 
+export function getConversationCookieEnv(): ConversationCookieEnv {
+  return parseOrThrow(conversationCookieEnvSchema, process.env, "conversation cookie");
+}
+
 /** Validates all required server-only environment variables at once. */
-export function validateServerEnv(): SupabaseServerEnv & ModelEnv & BusinessClockEnv {
+export function validateServerEnv(): SupabaseServerEnv &
+  ModelEnv &
+  BusinessClockEnv &
+  ConversationCookieEnv {
   return {
     ...getSupabaseServerEnv(),
     ...getModelEnv(),
     ...getBusinessClockEnv(),
+    ...getConversationCookieEnv(),
   };
 }

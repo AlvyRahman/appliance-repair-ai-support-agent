@@ -1,4 +1,10 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import {
+  buildConversationCookie,
+  conversationCookieName,
+  verifyConversationCookie,
+} from "@/lib/auth/conversation-cookie";
 import {
   createConversation,
   getConversationById,
@@ -29,6 +35,16 @@ export async function POST(request: Request) {
   try {
     let conversationId: string;
     if (requestedConversationId) {
+      // A conversation UUID alone never authorizes access; require its valid signed cookie.
+      const cookieStore = await cookies();
+      const rawCookie = cookieStore.get(conversationCookieName(requestedConversationId))?.value;
+      if (!verifyConversationCookie(rawCookie, requestedConversationId)) {
+        return NextResponse.json(
+          { error: "You do not have access to this conversation." },
+          { status: 403 },
+        );
+      }
+
       const existing = await getConversationById(requestedConversationId);
       if (!existing) {
         return NextResponse.json({ error: "Conversation not found." }, { status: 404 });
@@ -40,7 +56,13 @@ export async function POST(request: Request) {
     }
 
     const { reply } = await runChatTurn({ conversationId, message });
-    return NextResponse.json({ conversationId, message: reply });
+    const response = NextResponse.json({ conversationId, message: reply });
+
+    // Mint on creation and refresh maxAge on subsequent authenticated turns.
+    const cookie = buildConversationCookie(conversationId);
+    response.cookies.set(cookie.name, cookie.value, cookie.options);
+
+    return response;
   } catch (err) {
     const e = err as { name?: string; code?: string };
     console.error("[api/chat] request failed", {
