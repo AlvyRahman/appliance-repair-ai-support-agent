@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test:rls": "tsx scripts/test-anon-rls.ts",
-    "test:chat": "node --conditions=react-server --import tsx scripts/test-chat.ts"
+    "test:chat": "node --conditions=react-server --import tsx scripts/test-chat.ts",
+    "test:gemini": "tsx scripts/test-gemini.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.150",

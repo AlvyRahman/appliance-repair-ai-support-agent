@@ -76,6 +76,7 @@ export async function runChatTurn(params: {
     const e = err as { name?: string; statusCode?: number; code?: string };
     console.error("[chat] model call failed, returning safe fallback", {
       name: e?.name ?? "Error",
+      message: err instanceof Error ? err.message : String(err),
       statusCode: e?.statusCode,
       code: e?.code,
     });
