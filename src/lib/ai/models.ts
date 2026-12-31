@@ -7,7 +7,8 @@ export const EMBEDDING_MODEL = "gemini-embedding-001" as const;
 export const EMBEDDING_DIMENSIONS = 1536 as const;
 
 /**
- * Basic chat LLM. gemini-2.5-flash-lite is on the Gemini free tier and cheapest paid tier
- * ($0.10 / 1M input, $0.40 / 1M output tokens) with tool-calling support for later stages.
+ * Basic chat LLM. gemini-3.5-flash-lite is on the Gemini free tier and is Google's
+ * recommended Flash-Lite model for new API keys (gemini-2.5-flash-lite rejects new keys).
+ * Supports tool calling for later stages.
  */
-export const CHAT_MODEL = "gemini-2.5-flash-lite" as const;
+export const CHAT_MODEL = "gemini-3.5-flash-lite" as const;
