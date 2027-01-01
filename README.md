@@ -1,68 +1,184 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Tidewell Appliance Repair AI Support Agent
 
-## Getting Started
+A customer-support assistant for a fictional appliance-repair company. It uses retrieval-augmented generation (RAG) to answer questions from Tidewell's business documents, looks up existing orders after customer verification, and can check eligibility and availability before creating repair bookings. Requests that cannot be handled safely or reliably can be handed off to the office.
 
-First, run the development server:
+The project also includes a protected staff dashboard for reviewing conversations, handoffs, bookings, and answer evidence.
+
+> **Project status:** Built as a take-home project/demo. Tidewell and its customer/order data are fictional. Do not use it as a production service without reviewing the security, privacy, operational and business requirements for your environment.
+
+## Features
+
+- **Grounded customer support:** Retrieves relevant company-document chunks from Supabase before generating answers.
+- **Order lookup:** Imports the supplied order CSV and requires order identity verification before disclosing order information.
+- **Repair booking:** Collects required details, checks service eligibility and technician availability, and creates a booking only after backend validation succeeds.
+- **Human handoff:** Persists a handoff reason and summary when a request needs staff attention.
+- **Staff dashboard:** Protected `/staff` view for conversations and transcripts, handoffs, bookings, and assistant evidence.
+- **RAG evaluation:** Measures retrieval against a set of expected questions and facts.
+- **Pipeline diagnostics:** Emits structured server-side events with trace IDs for retrieval, tools, generation and persistence.
+- **Guardrails:** Applies deterministic business rules for eligibility, pricing, booking constraints, order privacy and safety. The LLM does not override backend rules.
+
+## Tech stack
+
+- Next.js 16 (App Router) and React 19
+- TypeScript
+- Vercel AI SDK with Google Gemini (`@ai-sdk/google`)
+- Supabase (PostgreSQL, database functions and pgvector)
+- Zod for validation
+- Chakra UI v3
+- `csv-parse` for order import
+
+## Requirements
+
+- Node.js **20.9 or newer** and npm
+- A Supabase project
+- A Google Gemini API key
+
+## Run locally
+
+### 1. Clone and install
+
+```bash
+git clone https://github.com/AlvyRahman/appliance-repair-ai-support-agent.git
+cd appliance-repair-ai-support-agent
+npm install
+```
+
+### 2. Configure environment variables
+
+Copy the example file:
+
+```bash
+cp .env.example .env.local
+```
+
+Fill in the values in `.env.local`:
+
+| Variable | Description |
+|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon/public key; database access must be protected by RLS |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key, server-side only |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | Google Gemini API key used by the LLM and embedding integration |
+| `BUSINESS_TIMEZONE` | IANA timezone used for business-time calculations; example: `UTC` |
+| `BUSINESS_DATE` | Configurable business-date reference; example in `.env.example`: `2026-12-01` |
+| `BUSINESS_TIME` | Configurable business-time reference in `HH:mm` format; example: `09:00` |
+| `CONVERSATION_COOKIE_SECRET` | Secret for signed, HTTP-only conversation cookies; at least 32 characters |
+| `STAFF_LOGIN_PASSWORD` | Password for the staff dashboard; at least 16 characters |
+| `STAFF_SESSION_SECRET` | Secret for signed staff sessions; at least 32 characters |
+| `CHAT_MAX_MESSAGE_LENGTH` | Optional maximum customer message length; default: `2000` |
+| `CHAT_RATE_LIMIT_IP_MAX` | Optional request limit per IP in the configured window; default: `40` |
+| `CHAT_RATE_LIMIT_CONVERSATION_MAX` | Optional request limit per conversation in the configured window; default: `20` |
+| `CHAT_RATE_LIMIT_WINDOW_MINUTES` | Optional rate-limit window in minutes; default: `10` |
+
+Generate random secrets locally, for example:
+
+```bash
+openssl rand -hex 32
+```
+
+Use separate random values for `CONVERSATION_COOKIE_SECRET` and `STAFF_SESSION_SECRET`. Set a strong, unique `STAFF_LOGIN_PASSWORD`.
+
+**Important:** Never commit `.env.local`, expose the service-role key, or prefix server-only secrets with `NEXT_PUBLIC_`. The `NEXT_PUBLIC_` prefix makes a variable available to browser-side code.
+
+### 3. Set up Supabase
+
+1. Create a Supabase project.
+2. Copy the project URL, anon key and service-role key into `.env.local`.
+3. Apply the SQL migrations in `supabase/` to the project, including the required tables, policies, extensions and database functions used by the application.
+4. Confirm that the database schema and vector-search function are installed before running the import or ingestion scripts.
+
+Keep the service-role key on the server only. Do not disable row-level security to make local setup easier; use the repository's intended policies.
+
+### 4. Import orders and ingest knowledge
+
+After the database is configured and the environment variables are present, run:
+
+```bash
+npm run import:orders
+npm run ingest:docs
+```
+
+- `import:orders` imports and normalizes the supplied `orders.csv` into the application database.
+- `ingest:docs` reads the curated documents under `knowledge/`, chunks the content, creates embeddings and stores the searchable chunks in Supabase.
+
+Run ingestion again when the curated knowledge documents change. The original documents remain the source material; the database contains their searchable chunks and embeddings.
+
+### 5. Start the application
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-## Staff review
+The protected staff dashboard is available at [http://localhost:3000/staff](http://localhost:3000/staff). Sign in using the `STAFF_LOGIN_PASSWORD` configured in `.env.local`.
 
-The protected staff view is available at [http://localhost:3000/staff](http://localhost:3000/staff).
-Set `STAFF_LOGIN_PASSWORD` (at least 16 characters) and `STAFF_SESSION_SECRET` (at least 32 characters)
-in `.env.local` and in the deployment's server-side environment. Generate a signing secret with
-`openssl rand -hex 32`. Do not expose either value through a `NEXT_PUBLIC_` variable.
+## Available scripts
 
-## Pipeline diagnostics
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start the local development server |
+| `npm run build` | Create a production build |
+| `npm run start` | Start the production server after building |
+| `npm run lint` | Run ESLint |
+| `npm run import:orders` | Import and normalize order data |
+| `npm run ingest:docs` | Ingest knowledge documents and embeddings |
+| `npm run eval:rag` | Evaluate retrieval against the configured database and embedding service |
+| `npm run test:rls` | Test anonymous database access/RLS behaviour |
+| `npm run test:chat` | Run chat-flow tests |
+| `npm run test:gemini` | Test Gemini integration |
+| `npm run test:limits` | Test chat rate limits |
+| `npm run test:parsers` | Test order-data parsers |
+| `npm run test:orders` | Test order lookup behaviour |
+| `npm run test:rag` | Test RAG safety behaviour |
+| `npm run test:tool-loop` | Test the agent tool loop |
+| `npm run test:handoff` | Test human handoff behaviour |
+| `npm run test:booking` | Test booking behaviour |
+| `npm run test:staff-auth` | Test staff authentication |
 
-Chat requests emit structured JSON events to the server runtime logs. Each `/api/chat` response
-includes an `X-Trace-Id` header; filter logs by that value to follow request, retrieval, tool,
-generation and persistence stages. The staff transcript also shows the trace ID for new replies.
-Retrieval events separate query embedding, the database search RPC and relevance filtering.
+Most integration tests require the relevant environment variables and a configured Supabase project. `npm run eval:rag` evaluates retrieval only: it uses the configured database and embedding service, does not call text generation, and does not modify the knowledge corpus.
 
-## RAG evaluation
+## How the application works
 
-Run `npm run eval:rag` to evaluate retrieval against golden questions for pricing, warranty,
-service areas, promotions, booking requirements and an unrelated no-evidence query. The suite
-reports expected-section recall@5, expected-fact coverage, supported-query hit@5 and no-evidence
-accuracy. It queries the configured database and embedding service, does not call text generation,
-and does not modify the knowledge corpus.
+At a high level, a customer sends a message to the chat interface. The server retrieves relevant knowledge when the question needs company-document information, and the model can request supported backend tools for tasks such as order lookup, eligibility checks, availability checks, booking creation and handoff. The backend validates permissions and business rules before performing an operation. Conversation messages and operational records are persisted in Supabase.
 
-Knowledge ingestion runs use their own trace ID, printed by `npm run ingest:docs`, and log manifest,
-chunking, embedding, database replacement and verification stages. In development, watch the
-server terminal; stage names and tool names are bold and colored in development terminals.
-Production logs remain plain JSON. In production, use the deployment platform's
-function/runtime logs; configure a log drain separately if longer retention or alerting is needed.
-Prompts and user messages are not logged. Development events include the actual retrieved chunks,
-verified stored ingestion chunks and generated assistant text in `returnedText`; treat those local
-logs as sensitive. Production logs omit `returnedText` and keep the diagnostic metadata.
-For local ingestion runs, set `NODE_ENV=development` explicitly to include stored chunk text.
+The knowledge base is intended for company policies and reference material. Operational records such as orders, bookings and handoffs live in relational tables; they are not treated as RAG documents.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Booking safeguards
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+A booking is not confirmed merely because the model proposes a date or slot. The backend validates the required customer details, supported appliance and service area, business closures, technician fit and capacity. The booking is confirmed to the customer only after the database operation succeeds. If reliable availability cannot be established, the request should be handed off rather than guessed.
 
-## Learn More
+### Order privacy
 
-To learn more about Next.js, take a look at the following resources:
+Customers must verify an order before receiving its details. Internal notes and staff-only information must not be exposed in customer responses. The CSV is an import source, not a live scheduling calendar.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Diagnostics
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Chat API responses include an `X-Trace-Id` header. Use that ID to correlate structured server log events across request handling, retrieval, tool execution, generation and persistence. The staff transcript also displays the trace ID for new replies.
 
-## Deploy on Vercel
+In development, diagnostic output can include retrieved/stored chunk text and generated assistant text. Treat local development logs as sensitive. Production logs omit that returned text and retain diagnostic metadata. Prompts and user messages are not logged by the pipeline diagnostics described in the application.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Deployment
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The application is a Next.js project and can be deployed to a compatible Node.js hosting platform such as Vercel.
+
+Before deploying:
+
+1. Configure all required environment variables in the hosting platform's server-side environment settings.
+2. Apply the Supabase schema and policies to the production project.
+3. Import the intended order dataset and ingest the knowledge documents into the production database.
+4. Set strong production-only staff and cookie secrets. Do not reuse development secrets.
+5. Verify RLS, staff authentication, order verification, booking capacity checks and handoff behaviour.
+6. Review provider quotas, data-processing terms, log retention and privacy requirements before using real customer information.
+
+Do not use the example business clock values blindly for a live deployment. Configure the correct business timezone and date/time behaviour for the deployment environment.
+
+## Business rules and project data
+
+`DOMAIN_RULES.md` documents the fictional Tidewell operating rules used by the application, including supported appliances, service areas, pricing, booking constraints, order verification, warranty, safety and escalation. The curated files under `knowledge/` are the RAG source documents. `orders.csv` is sample historical order data used by the import workflow.
+
+All company names, customer records, addresses and order details in this project are fictional demonstration data.
+
+## License
+
+No license is currently specified. Unless a license is added to the repository, the source code is not granted an explicit open-source reuse license.
