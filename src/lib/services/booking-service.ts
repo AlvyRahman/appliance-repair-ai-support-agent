@@ -3,11 +3,13 @@ import "server-only";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { getBusinessClock } from "@/lib/business-clock";
 import {
+  BOOKING_TYPES,
   BOOKING_WINDOW_LABELS,
   UNSUPPORTED_APPLIANCE_REASONS,
   addDaysIso,
   compareIsoDates,
   diffDaysIso,
+  getBookingFeeDetails,
   isValidIsoDate,
   weekdayFromIsoDate,
   type BookingType,
@@ -342,11 +344,15 @@ export async function checkAvailability(input: CheckAvailabilityInput): Promise<
 }
 
 export type CreateBookingResult =
-  | { ok: true; booking: { bookingId: string; conversationId: string; status: string; bookingDate: string; timeWindow: BookingWindow; windowLabel: string; technicianName: string; neighbourhood: string; zone: string; travelFee: number; bookingType: BookingType; wasExisting: boolean }; message: string }
+  | { ok: true; booking: { bookingId: string; conversationId: string; status: string; bookingDate: string; timeWindow: BookingWindow; windowLabel: string; technicianName: string; neighbourhood: string; zone: string; travelFee: number; diagnosticFeeWaived: boolean; sameDaySurchargeApplies: boolean; bookingType: BookingType; wasExisting: boolean }; message: string }
   | { ok: false; error: string; reasons: string[]; alternatives?: SlotCheck[] };
 
 function isPastDate(dateISO: string, businessDateISO: string) {
   return compareIsoDates(dateISO, businessDateISO) < 0;
+}
+
+function isBookingType(value: unknown): value is BookingType {
+  return BOOKING_TYPES.some((bookingType) => bookingType === value);
 }
 
 export async function createBookingForConversation(params: {
@@ -385,7 +391,13 @@ export async function createBookingForConversation(params: {
 
   // same-day rules
   const isSameDay = requestedDate === businessDate;
-  const bookingType: BookingType = isSameDay ? "same_day" : (input.bookingType === "same_day" ? "standard" : input.bookingType);
+  const bookingType: BookingType = input.bookingType === "warranty"
+    ? "warranty"
+    : isSameDay
+      ? "same_day"
+      : input.bookingType === "same_day"
+        ? "standard"
+        : input.bookingType;
   if (isSameDay) {
     const sd = sameDayAllowed(clock, requestedDate);
     if (!sd.allowed) return { ok: false, error: "same_day_cutoff", reasons: [sd.reason ?? "Same-day cutoff has passed."] };
@@ -477,20 +489,30 @@ export async function createBookingForConversation(params: {
   }
   const row = Array.isArray(data) ? data[0] : data;
   if (!row) return { ok: false, error: "booking_failed", reasons: ["Booking could not be saved."] };
+  const persistedBookingType = row.booking_type;
+  if (!isBookingType(persistedBookingType)) {
+    return { ok: false, error: "booking_failed", reasons: ["Booking confirmation details could not be verified. Please contact the office on (555) 010-0100."] };
+  }
+  const bookingDate = String(row.booking_date);
+  const feeDetails = getBookingFeeDetails(
+    persistedBookingType,
+    bookingDate === businessDate,
+    Number(row.travel_fee),
+  );
   return {
     ok: true,
     booking: {
       bookingId: String(row.booking_id),
       conversationId: String(row.conversation_id),
       status: String(row.status),
-      bookingDate: String(row.booking_date),
+      bookingDate,
       timeWindow: row.time_window as BookingWindow,
       windowLabel: windowLabel(row.time_window as BookingWindow),
       technicianName: String(row.technician_name),
       neighbourhood: String(row.neighbourhood),
       zone: String(row.zone),
-      travelFee: Number(row.travel_fee),
-      bookingType,
+      ...feeDetails,
+      bookingType: persistedBookingType,
       wasExisting: Boolean(row.was_existing),
     },
     message: row.was_existing ? "Booking already existed for this request (idempotent replay)." : "Booking confirmed.",

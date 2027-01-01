@@ -10,6 +10,25 @@ export const BOOKING_WINDOW_LABELS: Record<BookingWindow, string> = {
 export const BOOKING_TYPES = ["standard", "warranty", "same_day"] as const;
 export type BookingType = (typeof BOOKING_TYPES)[number];
 
+export interface BookingFeeDetails {
+  diagnosticFeeWaived: boolean;
+  travelFee: number;
+  sameDaySurchargeApplies: boolean;
+}
+
+export function getBookingFeeDetails(
+  bookingType: BookingType,
+  isSameDay: boolean,
+  areaTravelFee: number,
+): BookingFeeDetails {
+  const isWarranty = bookingType === "warranty";
+  return {
+    diagnosticFeeWaived: isWarranty,
+    travelFee: isWarranty ? 0 : areaTravelFee,
+    sameDaySurchargeApplies: isSameDay,
+  };
+}
+
 export const SUPPORTED_BOOKING_APPLIANCES = [
   "washing machine",
   "dryer",
