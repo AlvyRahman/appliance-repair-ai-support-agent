@@ -1,41 +1,39 @@
 # Tidewell Appliance Repair AI Support Agent
 
-A customer-support assistant for a fictional appliance-repair company. It uses retrieval-augmented generation (RAG) to answer questions from Tidewell's business documents, looks up existing orders after customer verification, and can check eligibility and availability before creating repair bookings. Requests that cannot be handled safely or reliably can be handed off to the office.
+## What is this app?
 
-The project also includes a protected staff dashboard for reviewing conversations, handoffs, bookings, and answer evidence.
+This is a demo customer-support agent for a fictional appliance-repair company. It answers policy and troubleshooting questions using the company's knowledge base, verifies customers before order lookups, and checks service eligibility and appointment availability before creating a booking. Requests it cannot handle safely can be handed off to staff.
 
-> **Project status:** Built as a take-home project/demo. Tidewell and its customer/order data are fictional. Do not use it as a production service without reviewing the security, privacy, operational and business requirements for your environment.
+The app also includes a protected staff dashboard for reviewing conversations, bookings, handoffs, answer evidence, and pipeline trace IDs. Company and customer data in this repository are fictional.
 
 ## Features
 
-- **Grounded customer support:** Retrieves relevant company-document chunks from Supabase before generating answers.
-- **Order lookup:** Imports the supplied order CSV and requires order identity verification before disclosing order information.
-- **Repair booking:** Collects required details, checks service eligibility and technician availability, and creates a booking only after backend validation succeeds.
-- **Human handoff:** Persists a handoff reason and summary when a request needs staff attention.
-- **Staff dashboard:** Protected `/staff` view for conversations and transcripts, handoffs, bookings, and assistant evidence.
-- **RAG evaluation:** Measures retrieval against a set of expected questions and facts.
-- **Pipeline diagnostics:** Emits structured server-side events with trace IDs for retrieval, tools, generation and persistence.
-- **Guardrails:** Applies deterministic business rules for eligibility, pricing, booking constraints, order privacy and safety. The LLM does not override backend rules.
+- RAG-based answers grounded in approved company documents
+- Order lookup with customer identity verification
+- Appliance, brand, and service-area eligibility checks
+- Appointment availability checks and validated booking creation
+- Human handoff for unsupported or uncertain requests
+- Protected staff views for conversations, bookings, and handoffs
+- Structured pipeline diagnostics with trace IDs
+- Golden-query RAG evaluation for retrieval quality
+- Safety, privacy, and business-rule guardrails enforced by the backend
 
 ## Tech stack
 
-- Next.js 16 (App Router) and React 19
-- TypeScript
-- Vercel AI SDK with Google Gemini (`@ai-sdk/google`)
-- Supabase (PostgreSQL, database functions and pgvector)
-- Zod for validation
-- Chakra UI v3
-- `csv-parse` for order import
+- Next.js 16, React 19, and TypeScript
+- Vercel AI SDK with Google Gemini for chat and embeddings
+- Supabase PostgreSQL with pgvector
+- Chakra UI and Zod
 
 ## Requirements
 
-- Node.js **20.9 or newer** and npm
+- Node.js 20.9 or newer and npm
 - A Supabase project
 - A Google Gemini API key
 
-## Run locally
+## Installation and local run
 
-### 1. Clone and install
+### 1. Clone and install dependencies
 
 ```bash
 git clone https://github.com/AlvyRahman/appliance-repair-ai-support-agent.git
@@ -45,140 +43,92 @@ npm install
 
 ### 2. Configure environment variables
 
-Copy the example file:
-
 ```bash
 cp .env.example .env.local
 ```
 
-Fill in the values in `.env.local`:
+Set the following values in `.env.local`:
 
 | Variable | Description |
 |---|---|
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon/public key; database access must be protected by RLS |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key, server-side only |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | Google Gemini API key used by the LLM and embedding integration |
-| `BUSINESS_TIMEZONE` | IANA timezone used for business-time calculations; example: `UTC` |
-| `BUSINESS_DATE` | Configurable business-date reference; example in `.env.example`: `2026-12-01` |
-| `BUSINESS_TIME` | Configurable business-time reference in `HH:mm` format; example: `09:00` |
-| `CONVERSATION_COOKIE_SECRET` | Secret for signed, HTTP-only conversation cookies; at least 32 characters |
-| `STAFF_LOGIN_PASSWORD` | Password for the staff dashboard; at least 16 characters |
-| `STAFF_SESSION_SECRET` | Secret for signed staff sessions; at least 32 characters |
-| `CHAT_MAX_MESSAGE_LENGTH` | Optional maximum customer message length; default: `2000` |
-| `CHAT_RATE_LIMIT_IP_MAX` | Optional request limit per IP in the configured window; default: `40` |
-| `CHAT_RATE_LIMIT_CONVERSATION_MAX` | Optional request limit per conversation in the configured window; default: `20` |
-| `CHAT_RATE_LIMIT_WINDOW_MINUTES` | Optional rate-limit window in minutes; default: `10` |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon/public key |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key; server-only |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | Gemini API key for chat and embeddings |
+| `CONVERSATION_COOKIE_SECRET` | Random secret, at least 32 characters |
+| `STAFF_LOGIN_PASSWORD` | Staff dashboard password, at least 16 characters |
+| `STAFF_SESSION_SECRET` | Separate random secret, at least 32 characters |
 
-Generate random secrets locally, for example:
+Generate each signing secret separately:
 
 ```bash
 openssl rand -hex 32
 ```
 
-Use separate random values for `CONVERSATION_COOKIE_SECRET` and `STAFF_SESSION_SECRET`. Set a strong, unique `STAFF_LOGIN_PASSWORD`.
-
-**Important:** Never commit `.env.local`, expose the service-role key, or prefix server-only secrets with `NEXT_PUBLIC_`. The `NEXT_PUBLIC_` prefix makes a variable available to browser-side code.
+`BUSINESS_TIMEZONE`, `BUSINESS_DATE`, and `BUSINESS_TIME` control the business clock. See `.env.example` for defaults and optional chat rate-limit settings. Never commit `.env.local` or expose server-only secrets with a `NEXT_PUBLIC_` prefix.
 
 ### 3. Set up Supabase
 
-1. Create a Supabase project.
-2. Copy the project URL, anon key and service-role key into `.env.local`.
-3. Apply the SQL migrations in `supabase/` to the project, including the required tables, policies, extensions and database functions used by the application.
-4. Confirm that the database schema and vector-search function are installed before running the import or ingestion scripts.
+From the repository root, authenticate and link the project:
 
-Keep the service-role key on the server only. Do not disable row-level security to make local setup easier; use the repository's intended policies.
+```bash
+npx --yes supabase@latest login
+npx --yes supabase@latest link --project-ref <PROJECT_REF>
+npx --yes supabase@latest db push --remote --include-seed
+```
 
-### 4. Import orders and ingest knowledge
+This applies the migrations in `supabase/migrations/` and the business configuration in `supabase/seed.sql`. Do not use `supabase db reset` against a hosted project.
 
-After the database is configured and the environment variables are present, run:
+### 4. Import sample orders and ingest knowledge
 
 ```bash
 npm run import:orders
 npm run ingest:docs
 ```
 
-- `import:orders` imports and normalizes the supplied `orders.csv` into the application database.
-- `ingest:docs` reads the curated documents under `knowledge/`, chunks the content, creates embeddings and stores the searchable chunks in Supabase.
+The order import loads the supplied historical data. Knowledge ingestion chunks approved documents and replaces the `knowledge_chunks` corpus, so run it only when you intend to refresh that corpus.
 
-Run ingestion again when the curated knowledge documents change. The original documents remain the source material; the database contains their searchable chunks and embeddings.
-
-### 5. Start the application
+### 5. Start the app
 
 ```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [http://localhost:3000](http://localhost:3000) for customer chat and [http://localhost:3000/staff](http://localhost:3000/staff) for the staff dashboard.
 
-The protected staff dashboard is available at [http://localhost:3000/staff](http://localhost:3000/staff). Sign in using the `STAFF_LOGIN_PASSWORD` configured in `.env.local`.
+## Tests and RAG evaluation
 
-## Available scripts
+There is no single aggregate `npm test` command. Run the relevant checks individually:
 
-| Command | Purpose |
-|---|---|
-| `npm run dev` | Start the local development server |
-| `npm run build` | Create a production build |
-| `npm run start` | Start the production server after building |
-| `npm run lint` | Run ESLint |
-| `npm run import:orders` | Import and normalize order data |
-| `npm run ingest:docs` | Ingest knowledge documents and embeddings |
-| `npm run eval:rag` | Evaluate retrieval against the configured database and embedding service |
-| `npm run test:rls` | Test anonymous database access/RLS behaviour |
-| `npm run test:chat` | Run chat-flow tests |
-| `npm run test:gemini` | Test Gemini integration |
-| `npm run test:limits` | Test chat rate limits |
-| `npm run test:parsers` | Test order-data parsers |
-| `npm run test:orders` | Test order lookup behaviour |
-| `npm run test:rag` | Test RAG safety behaviour |
-| `npm run test:tool-loop` | Test the agent tool loop |
-| `npm run test:handoff` | Test human handoff behaviour |
-| `npm run test:booking` | Test booking behaviour |
-| `npm run test:staff-auth` | Test staff authentication |
+```bash
+npm run lint
+npx tsc --noEmit
+npm run test:rag
+npm run test:tool-loop
+npm run test:booking
+npm run test:staff-auth
+```
 
-Most integration tests require the relevant environment variables and a configured Supabase project. `npm run eval:rag` evaluates retrieval only: it uses the configured database and embedding service, does not call text generation, and does not modify the knowledge corpus.
+Other focused scripts include `test:rls`, `test:chat`, `test:gemini`, `test:limits`, `test:parsers`, `test:orders`, and `test:handoff`. Integration tests may require configured Supabase and Gemini credentials.
 
-## How the application works
+Run the retrieval evaluation with:
 
-At a high level, a customer sends a message to the chat interface. The server retrieves relevant knowledge when the question needs company-document information, and the model can request supported backend tools for tasks such as order lookup, eligibility checks, availability checks, booking creation and handoff. The backend validates permissions and business rules before performing an operation. Conversation messages and operational records are persisted in Supabase.
+```bash
+npm run eval:rag
+```
 
-The knowledge base is intended for company policies and reference material. Operational records such as orders, bookings and handoffs live in relational tables; they are not treated as RAG documents.
-
-### Booking safeguards
-
-A booking is not confirmed merely because the model proposes a date or slot. The backend validates the required customer details, supported appliance and service area, business closures, technician fit and capacity. The booking is confirmed to the customer only after the database operation succeeds. If reliable availability cannot be established, the request should be handed off rather than guessed.
-
-### Order privacy
-
-Customers must verify an order before receiving its details. Internal notes and staff-only information must not be exposed in customer responses. The CSV is an import source, not a live scheduling calendar.
+It checks golden queries for pricing, warranty, service areas, promotions, booking requirements, and an unrelated question. The report includes expected-section recall@5, fact coverage, supported-query hit@5, and no-evidence accuracy. It reads from the configured Supabase project and uses the embedding service; it does not call text generation or modify the corpus.
 
 ## Diagnostics
 
-Chat API responses include an `X-Trace-Id` header. Use that ID to correlate structured server log events across request handling, retrieval, tool execution, generation and persistence. The staff transcript also displays the trace ID for new replies.
+Chat API responses include an `X-Trace-Id`; new staff transcript replies also show the trace ID. Use it to correlate request, retrieval, tool, generation, and persistence events in server logs. Development logs can include retrieved chunks, stored chunks, and generated replies; treat them as sensitive. Production logs omit returned text.
 
-In development, diagnostic output can include retrieved/stored chunk text and generated assistant text. Treat local development logs as sensitive. Production logs omit that returned text and retain diagnostic metadata. Prompts and user messages are not logged by the pipeline diagnostics described in the application.
+## Deployment notes
 
-## Deployment
+Configure production environment variables in the hosting provider and use a separate Supabase project for previews. Apply migrations and seed data, import the intended order dataset, and ingest the knowledge corpus before directing customers to the deployment.
 
-The application is a Next.js project and can be deployed to a compatible Node.js hosting platform such as Vercel.
-
-Before deploying:
-
-1. Configure all required environment variables in the hosting platform's server-side environment settings.
-2. Apply the Supabase schema and policies to the production project.
-3. Import the intended order dataset and ingest the knowledge documents into the production database.
-4. Set strong production-only staff and cookie secrets. Do not reuse development secrets.
-5. Verify RLS, staff authentication, order verification, booking capacity checks and handoff behaviour.
-6. Review provider quotas, data-processing terms, log retention and privacy requirements before using real customer information.
-
-Do not use the example business clock values blindly for a live deployment. Configure the correct business timezone and date/time behaviour for the deployment environment.
-
-## Business rules and project data
-
-`DOMAIN_RULES.md` documents the fictional Tidewell operating rules used by the application, including supported appliances, service areas, pricing, booking constraints, order verification, warranty, safety and escalation. The curated files under `knowledge/` are the RAG source documents. `orders.csv` is sample historical order data used by the import workflow.
-
-All company names, customer records, addresses and order details in this project are fictional demonstration data.
+**Business clock:** the current implementation uses a fixed reference date (default `2026-12-01`); it does not advance automatically. This matches the demo scenario, but live booking availability requires resolving the business-clock behavior first.
 
 ## License
 
-No license is currently specified. Unless a license is added to the repository, the source code is not granted an explicit open-source reuse license.
+No license is currently specified. Add a license before granting permission for others to reuse this code.
