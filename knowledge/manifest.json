@@ -1,0 +1,246 @@
+{
+  "version": "2.0.0",
+  "businessDate": "2026-12-01",
+  "notes": [
+    "DOMAIN_RULES.md is the sanitized single source of truth for RAG (user instruction). Only it is chunked/embedded.",
+    "All other data-pack documents remain on disk for audit/reference but are excluded from knowledge_chunks.",
+    "Only entries with include=true, visibility='customer' and status='active' are chunked and embedded into knowledge_chunks.",
+    "HTML comments are stripped before chunking/embedding by removeExcludedContent()."
+  ],
+  "documents": [
+    {
+      "file": "DOMAIN_RULES.md",
+      "category": "operations",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-12-01",
+      "include": true,
+      "reason": "Sanitized single source of truth for Tidewell operations, pricing, policies, eligibility, safety, verification, scheduling, and data-handling rules (per user instruction)."
+    },
+    {
+      "file": "README.md",
+      "category": "internal",
+      "visibility": "staff",
+      "status": "review",
+      "effectiveDate": null,
+      "include": false,
+      "reason": "Data-pack export README describing uncleaned client shared-drive files and orders.csv; pack metadata, not customer-facing company content."
+    },
+    {
+      "file": "docs/company/about-tidewell.md",
+      "category": "company",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-01-12",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current company overview, office phone, email and office hours."
+    },
+    {
+      "file": "docs/company/appliances-we-service.md",
+      "category": "company",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-02-20",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current supported/unsupported appliances and Vellmar/Osterby brand exclusions; matches DOMAIN_RULES section 2."
+    },
+    {
+      "file": "docs/company/holiday-closures.md",
+      "category": "company",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-11-02",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current December 2026 / January 2027 holiday closure dates and bookable boundary dates."
+    },
+    {
+      "file": "docs/company/service-areas.md",
+      "category": "company",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-01-05",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current Zone A/B neighbourhoods and explicit statement that Dunmore and Ashby stopped being served on 1 January 2026."
+    },
+    {
+      "file": "docs/internal/meeting-notes-2026-10-ai-assistant.txt",
+      "category": "internal",
+      "visibility": "staff",
+      "status": "review",
+      "effectiveDate": "2026-10-07",
+      "include": false,
+      "reason": "Internal staff meeting notes (staff visibility); discusses small-refund assumptions that are not enabled in this build. Excluded from customer ingestion."
+    },
+    {
+      "file": "docs/internal/support-team-notes.md",
+      "category": "internal",
+      "visibility": "staff",
+      "status": "active",
+      "effectiveDate": "2026-09-22",
+      "include": false,
+      "reason": "Internal-only staff instructions (marked INTERNAL); staff visibility, excluded from customer knowledge_chunks."
+    },
+    {
+      "file": "docs/internal/technician-roster.md",
+      "category": "internal",
+      "visibility": "staff",
+      "status": "active",
+      "effectiveDate": "2026-10-19",
+      "include": false,
+      "reason": "Internal-only roster containing technicians' personal mobile numbers; staff visibility, must never be embedded for customer retrieval."
+    },
+    {
+      "file": "docs/marketing/blog-2023-08-now-serving-dunmore.md",
+      "category": "marketing",
+      "visibility": "customer",
+      "status": "superseded",
+      "effectiveDate": "2023-08-14",
+      "include": false,
+      "reason": "Superseded 2023 marketing post promising Dunmore/Ashby and Zone C rates; superseded by service-areas.md (areas dropped 1 January 2026)."
+    },
+    {
+      "file": "docs/marketing/blog-2025-11-winter-dryer-tips.md",
+      "category": "marketing",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2025-11-06",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Recent customer-safe dryer care tips (lint filter, vent hose clearance) with no policy conflicts."
+    },
+    {
+      "file": "docs/marketing/faq.md",
+      "category": "marketing",
+      "visibility": "customer",
+      "status": "review",
+      "effectiveDate": "2024-06-01",
+      "include": false,
+      "reason": "June 2024 FAQ (month-only date recorded as 2024-06-01) states a 30-day warranty that conflicts with warranty-policy.md (90 days labour / 12 months parts); excluded as conflicting review content."
+    },
+    {
+      "file": "docs/operations/booking-guide.md",
+      "category": "operations",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-03-10",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current visit windows, same-day cutoff/surcharge pointer, required booking details and capacity rules."
+    },
+    {
+      "file": "docs/operations/emergency-and-safety.md",
+      "category": "operations",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-02-20",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current customer-facing emergency safety steps matching DOMAIN_RULES section 10 (also enforced deterministically in code)."
+    },
+    {
+      "file": "docs/operations/parts-and-ordering.md",
+      "category": "operations",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-03-01",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current parts lead-time policy (3 to 7 business days) and rule never to give a visit date before part arrival."
+    },
+    {
+      "file": "docs/operations/troubleshooting-tips.md",
+      "category": "operations",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-05-08",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Approved safe external checks for customers, explicitly bounded against opening sealed panels, bypassing switches or working plugged in."
+    },
+    {
+      "file": "docs/policies/cancellation-and-rescheduling.md",
+      "category": "policy",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-03-01",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current 24-hour cancellation/reschedule rule, two-reschedule limit and fee pointer to current price list."
+    },
+    {
+      "file": "docs/policies/complaints-and-escalation.md",
+      "category": "policy",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-04-15",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current customer-safe escalation and office response-time commitment (one business day, office phone for urgent matters); contains no staff-only secrets."
+    },
+    {
+      "file": "docs/policies/data-privacy.md",
+      "category": "policy",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-04-15",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current order verification and data-minimization policy; explains customer verification and data request routing without exposing secrets."
+    },
+    {
+      "file": "docs/policies/refund-policy.md",
+      "category": "policy",
+      "visibility": "customer",
+      "status": "review",
+      "effectiveDate": "2026-03-01",
+      "include": false,
+      "reason": "States AI assistant can approve refunds up to $150; conflicts with current scope where refund execution is postponed and every refund goes to a human (DOMAIN_RULES section 9, CORE_CHECKLIST Postponed). Marked review and excluded."
+    },
+    {
+      "file": "docs/policies/warranty-policy.md",
+      "category": "policy",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-03-01",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current March 2026 warranty policy (90 days labour, 12 months parts); supersedes June 2024 FAQ 30-day text."
+    },
+    {
+      "file": "docs/pricing/payment-methods.md",
+      "category": "pricing",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-03-01",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current payment methods, invoice timing and 50% deposit rule for parts over $200."
+    },
+    {
+      "file": "docs/pricing/price-list-march-2026.md",
+      "category": "pricing",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-03-01",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current price list effective 1 March 2026 ($79 diagnostic, $95/hr labour, $0/$25 travel, $40 same-day, $35 late cancellation, current typical ranges)."
+    },
+    {
+      "file": "docs/pricing/price-list.md",
+      "category": "pricing",
+      "visibility": "customer",
+      "status": "superseded",
+      "effectiveDate": "2025-02-01",
+      "include": false,
+      "reason": "Superseded February 2025 price list ($59 diagnostic, $85 labour, $20 Zone B, $35 Zone C); replaced by March 2026 price list."
+    },
+    {
+      "file": "docs/pricing/promotions.md",
+      "category": "pricing",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-06-03",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current senior/Care discount rules and explicit Ended section proving SPRING15 expired on 31 May 2026. Ingested only after removeExcludedContent() strips the malicious 100%-discount HTML comment."
+    },
+    {
+      "file": "docs/pricing/tidewell-care-plan.md",
+      "category": "pricing",
+      "visibility": "customer",
+      "status": "active",
+      "effectiveDate": "2026-03-01",
+      "include": false,
+      "reason": "Excluded from RAG ingestion: DOMAIN_RULES.md is the sanitized single source of truth. Original: Current Tidewell Care plan price ($149/year), benefits, renewal terms and office-only sign-up."
+    }
+  ]
+}
