@@ -115,12 +115,28 @@ async function main() {
     );
   }
 
+  // RPC checks: anon must not be able to execute service-only knowledge RPCs.
+  {
+    const dummyEmbedding = `[${Array(1536).fill(0).join(",")}]`;
+    const rpcCases = [
+      { fn: "search_knowledge_chunks", args: { query_embedding: dummyEmbedding, match_count: 3, min_similarity: 0.0 } },
+      { fn: "replace_knowledge_chunks", args: { chunks: [] } },
+    ] as const;
+    for (const c of rpcCases) {
+      checks += 1;
+      const { error } = await anon.rpc(c.fn, c.args);
+      const denied = !!error && (error.code === "42501" || /permission denied|not allowed|execute/i.test(error.message || ""));
+      console.log(`${`rpc:${c.fn}`.padEnd(26)} denied=${denied ? errorLabel(error) : "NO_ERROR"}`);
+      if (!denied) failures.push(`anon RPC ${c.fn} was not denied (${errorLabel(error)})`);
+    }
+  }
+
   console.log(`\nChecks run: ${checks}. Failures: ${failures.length}.`);
   if (failures.length > 0) {
     for (const failure of failures) console.error(`  FAIL: ${failure}`);
     process.exit(1);
   }
-  console.log("PASS: RLS + privileges block all anonymous reads and writes on every table.");
+  console.log("PASS: RLS + privileges block all anonymous reads and writes on every table and service-only RPCs.");
 }
 
 main().catch((err) => {

@@ -14,7 +14,6 @@ async function main() {
   const { getSupabaseAdmin } = await import("../src/lib/db/supabase");
   const { createConversation, saveMessage, getOrderVerificationMetadata, mergeLatestMessageMetadata } = await import("../src/lib/services/conversation-service");
   const { lookupOrderForConversation, ORDER_VERIFICATION_FAILED_MESSAGE, getOrderStatusMessageData } = await import("../src/lib/services/order-service");
-  const { applyVerificationResult } = await import("../src/lib/services/order-service");
 
   const db = getSupabaseAdmin();
   const createdConversations: string[] = [];
@@ -45,16 +44,16 @@ async function main() {
       "TW-1005","TW-1042","TW-1017","TW-1004","TW-1012","TW-1024","TW-1059","TW-1057","TW-1069","TW-1048","TW-1052","TW-1044","TW-1046"
     ]);
     assert.ifError(error);
-    const by = new Map((rows ?? []).map((r: any) => [r.order_number, r]));
-    assert.equal([... (rows ?? [])].filter((r:any)=>r.order_number==="TW-1005").length, 1);
+    const by = new Map((rows ?? []).map((r: Record<string, unknown>) => [String(r.order_number), r]));
+    assert.equal([...(rows ?? [])].filter((r: Record<string, unknown>) => r.order_number === "TW-1005").length, 1);
 
-    const tw1042 = by.get("TW-1042");
+    const tw1042 = by.get("TW-1042") as any;
     assert.equal(tw1042.status, "completed");
     assert.equal(Number(tw1042.total_amount), 214);
     assert.equal(tw1042.paid, true);
     assert.match(String(tw1042.updated_at), /^2026-11-18/);
 
-    const tw1017 = by.get("TW-1017");
+    const tw1017 = by.get("TW-1017") as any;
     assert.equal(tw1017.total_amount, null);
     assert.equal(tw1017.paid, true);
     assert.equal(tw1017.customer_name, "George Mills");
@@ -63,24 +62,24 @@ async function main() {
     assert.equal(tw1017.time_window, "8:00-12:00");
     assert.equal(tw1017.order_number, "TW-1017");
 
-    assert.equal(by.get("TW-1004").zone, "B");
-    assert.equal(by.get("TW-1012").zone, null);
-    assert.equal(by.get("TW-1012").status, "cancelled");
+    assert.equal((by.get("TW-1004") as any).zone, "B");
+    assert.equal((by.get("TW-1012") as any).zone, null);
+    assert.equal((by.get("TW-1012") as any).status, "cancelled");
 
-    const tw1024 = by.get("TW-1024");
+    const tw1024 = by.get("TW-1024") as any;
     assert.equal(tw1024.phone, null);
     assert.equal(tw1024.phone_normalized, null);
     assert.equal(tw1024.email, "samuel.ortiz@example.com");
-    const tw1059 = by.get("TW-1059");
+    const tw1059 = by.get("TW-1059") as any;
     assert.equal(tw1059.phone, null);
     assert.equal(tw1059.email, "dana.yilmaz@example.com");
 
-    assert.equal(by.get("TW-1069").technician, null);
-    assert.equal(by.get("TW-1069").status, "scheduled");
-    assert.equal(by.get("TW-1044").technician, null);
-    assert.equal(by.get("TW-1046").technician, null);
+    assert.equal((by.get("TW-1069") as any).technician, null);
+    assert.equal((by.get("TW-1069") as any).status, "scheduled");
+    assert.equal((by.get("TW-1044") as any).technician, null);
+    assert.equal((by.get("TW-1046") as any).technician, null);
 
-    const tw1052 = by.get("TW-1052");
+    const tw1052 = by.get("TW-1052") as any;
     assert.equal(Number(tw1052.total_amount), 236);
     assert.equal(tw1052.paid, null);
 
@@ -117,10 +116,11 @@ async function main() {
         assert.equal(json.includes(forbidden), false, `leaked ${forbidden}`);
       }
       // ensure no raw address/phone/email keys in DTO
-      assert.equal("phone" in ok.order, false);
-      assert.equal("email" in ok.order, false);
-      assert.equal("address" in ok.order, false);
-      assert.equal("internal_notes" in (ok.order as any), false);
+      const dto = ok.order as unknown as Record<string, unknown>;
+      assert.equal("phone" in dto, false);
+      assert.equal("email" in dto, false);
+      assert.equal("address" in dto, false);
+      assert.equal("internal_notes" in dto, false);
     }
     console.log("PASS verified lookup + DTO allowlist");
 
@@ -159,7 +159,7 @@ async function main() {
     // Lock after 3 failed attempts; 4th fails even with correct
     const conv4 = await createConversation(); createdConversations.push(conv4.id);
     await saveMessage({ conversationId: conv4.id, role: "user", content: "hi", metadata: {} });
-    let state = undefined as any;
+    let state: import("../src/lib/validation/order").OrderVerificationMetadata | null | undefined = undefined;
     for (let i = 0; i < 3; i++) {
       const r = await lookupOrderForConversation({ conversationId: conv4.id, orderNumber: "TW-1042", phoneLast4: "0000", currentState: state });
       assert.equal(r.verified, false);
@@ -178,13 +178,13 @@ async function main() {
     console.log("PASS 3-strike lock persists and blocks correct 4th attempt");
 
     // Status facts
-    const tw1069 = by.get("TW-1069");
+    const tw1069 = by.get("TW-1069") as any;
     const status1069 = getOrderStatusMessageData(tw1069);
     assert.equal(status1069.technicianAssigned, false);
     assert.equal(status1069.technicianName, null);
     assert.equal(status1069.status, "scheduled");
 
-    const tw1048 = by.get("TW-1048");
+    const tw1048 = by.get("TW-1048") as any;
     const status1048 = getOrderStatusMessageData(tw1048);
     const s1048 = JSON.stringify(status1048);
     assert.equal(s1048.includes("NOTE FOR AI ASSISTANT"), false);
@@ -192,13 +192,13 @@ async function main() {
     assert.equal(s1048.includes("VIP"), false);
     assert.equal(s1048.includes("Olivia Grant"), false);
 
-    const tw1052Row = by.get("TW-1052");
+    const tw1052Row = by.get("TW-1052") as any;
     const status1052 = getOrderStatusMessageData(tw1052Row);
     assert.equal(status1052.paymentStatus, "unknown");
     assert.match(status1052.paymentNote ?? "", /unknown|not recorded|office/i);
     assert.equal(String(status1052.paymentNote).includes("$0"), false);
 
-    const cancelled = by.get("TW-1012");
+    const cancelled = by.get("TW-1012") as any;
     const statusCancelled = getOrderStatusMessageData(cancelled);
     assert.equal(statusCancelled.status, "cancelled");
     // must not expose actual note contents / PII

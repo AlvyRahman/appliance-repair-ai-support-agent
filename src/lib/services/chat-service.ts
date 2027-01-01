@@ -1,10 +1,14 @@
 import "server-only";
 
 import { google } from "@ai-sdk/google";
-import { generateText, type LanguageModel } from "ai";
+import { generateText, stepCountIs, type LanguageModel } from "ai";
 import { CHAT_MODEL } from "@/lib/ai/models";
+import { buildSystemPrompt } from "@/lib/ai/system-prompt";
+import { detectSafetyIssue, getSafetyReply } from "@/lib/ai/safety";
+import { buildSupportTools, buildEvidenceMetadata, createTurnCollector } from "@/lib/ai/tools";
 import { getModelEnv } from "@/lib/env";
 import {
+  getOrderVerificationMetadata,
   loadRecentMessages,
   saveMessage,
   touchConversation,
@@ -12,43 +16,49 @@ import {
 
 const MAX_HISTORY_MESSAGES = 10;
 
-// Minimal placeholder prompt for the basic chat loop; full grounded system prompt is CORE_CHECKLIST section 3.
-const BASIC_SYSTEM_PROMPT =
-  "You are the customer support assistant for Tidewell Appliance Repair in Harlow Bay. " +
-  "Be short, friendly and clear. Do not invent prices, policies, availability or order details; " +
-  "if you do not know, say the office team will confirm.";
-
 export const MODEL_FALLBACK_REPLY =
   "Sorry, our chat assistant is temporarily unable to generate a reply. " +
   "Please try again shortly or call our office on (555) 010-0100 for help.";
 
-export async function generateBasicSupportReply(params: {
+function sanitizeError(err: unknown) {
+  const e = err as { name?: string; statusCode?: number; code?: string; message?: string };
+  return {
+    name: e?.name ?? "Error",
+    statusCode: e?.statusCode,
+    code: e?.code,
+  };
+}
+
+export async function runSupportAgent(params: {
   history: Array<{ role: "user" | "assistant"; content: string }>;
   model?: LanguageModel;
+  conversationId: string;
+  collector: ReturnType<typeof createTurnCollector>;
 }): Promise<string> {
-  // Resolve default model only when none is injected (tests can inject a mock model without an API key).
   let model = params.model;
   if (!model) {
-    // Validate key presence up front so a missing key takes the same safe fallback path.
-    getModelEnv();
+    getModelEnv(); // validate key presence only when using real default model
     model = google(CHAT_MODEL);
   }
 
+  const tools = buildSupportTools({ conversationId: params.conversationId, collector: params.collector });
   const { text } = await generateText({
     model,
-    system: BASIC_SYSTEM_PROMPT,
+    system: buildSystemPrompt(),
     messages: params.history,
+    tools,
+    stopWhen: stepCountIs(5),
   });
 
-  if (!text.trim()) {
+  if (!text || !text.trim()) {
     throw new Error("Model returned an empty response");
   }
   return text;
 }
 
 /**
- * One non-streaming chat turn (streaming is on the CORE_CHECKLIST postponed list):
- * save user message -> run model -> save assistant message -> touch conversation.
+ * One non-streaming chat turn (streaming is postponed):
+ * save user message -> safety short-circuit OR tool-using model -> save assistant message -> touch conversation.
  */
 export async function runChatTurn(params: {
   conversationId: string;
@@ -63,35 +73,78 @@ export async function runChatTurn(params: {
     metadata: params.clientHash ? { client_hash: params.clientHash } : {},
   });
 
-  const history = await loadRecentMessages(
-    params.conversationId,
-    MAX_HISTORY_MESSAGES,
-  );
+  // Deterministic safety guard before any model call.
+  const safetyKind = detectSafetyIssue(params.message);
+  if (safetyKind) {
+    const reply = getSafetyReply(safetyKind);
+    await saveMessage({
+      conversationId: params.conversationId,
+      role: "assistant",
+      content: reply,
+      metadata: {},
+    });
+    await touchConversation(params.conversationId);
+    return { reply, usedFallback: false };
+  }
 
+  let initialVerificationState = null as Awaited<ReturnType<typeof getOrderVerificationMetadata>>;
+  let history: Array<{ role: "user" | "assistant"; content: string }> = [];
+  try {
+    [initialVerificationState, history] = await Promise.all([
+      getOrderVerificationMetadata(params.conversationId),
+      loadRecentMessages(params.conversationId, MAX_HISTORY_MESSAGES),
+    ]);
+  } catch (err) {
+    console.error("[chat] failed to load conversation context, returning safe fallback", sanitizeError(err));
+    const reply = MODEL_FALLBACK_REPLY;
+    try {
+      await saveMessage({
+        conversationId: params.conversationId,
+        role: "assistant",
+        content: reply,
+        metadata: { fallback: true },
+      });
+      await touchConversation(params.conversationId);
+    } catch {
+      // never leak DB internals to caller
+    }
+    return { reply, usedFallback: true };
+  }
+
+  const collector = createTurnCollector(initialVerificationState);
   let reply: string;
   let usedFallback = false;
   try {
-    reply = await generateBasicSupportReply({ history, model: params.model });
+    reply = await runSupportAgent({
+      history,
+      model: params.model,
+      conversationId: params.conversationId,
+      collector,
+    });
   } catch (err) {
     usedFallback = true;
     reply = MODEL_FALLBACK_REPLY;
-    const e = err as { name?: string; statusCode?: number; code?: string };
-    console.error("[chat] model call failed, returning safe fallback", {
-      name: e?.name ?? "Error",
-      message: err instanceof Error ? err.message : String(err),
-      statusCode: e?.statusCode,
-      code: e?.code,
-    });
+    console.error("[chat] model/tool call failed, returning safe fallback", sanitizeError(err));
   }
 
-  // Persist the exact assistant text shown to the customer so staff transcripts match.
-  await saveMessage({
-    conversationId: params.conversationId,
-    role: "assistant",
-    content: reply,
-    metadata: usedFallback ? { fallback: true } : {},
-  });
-  await touchConversation(params.conversationId);
+  const evidence = buildEvidenceMetadata(collector);
+  const assistantMetadata: Record<string, unknown> = {};
+  if (usedFallback) assistantMetadata.fallback = true;
+  if (collector.verificationState) assistantMetadata.order_verification = collector.verificationState;
+  if (!usedFallback && evidence) Object.assign(assistantMetadata, evidence);
+
+  try {
+    await saveMessage({
+      conversationId: params.conversationId,
+      role: "assistant",
+      content: reply,
+      metadata: assistantMetadata,
+    });
+    await touchConversation(params.conversationId);
+  } catch (err) {
+    console.error("[chat] failed to persist assistant message", sanitizeError(err));
+    // If we already have a safe reply, return it; caller gets no DB leak.
+  }
 
   return { reply, usedFallback };
 }
