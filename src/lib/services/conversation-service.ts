@@ -1,6 +1,10 @@
 import "server-only";
 
 import { getSupabaseAdmin } from "@/lib/db/supabase";
+import {
+  parseStoredVerificationMetadata,
+  type OrderVerificationMetadata,
+} from "@/lib/validation/order";
 
 export type MessageRole = "user" | "assistant";
 export type ConversationStatus = "open" | "handed_off" | "closed";
@@ -110,6 +114,58 @@ export async function loadRecentMessages(
     throw new Error(`loadRecentMessages failed: ${error.message}`);
   }
   return ((data ?? []) as Array<Pick<MessageRow, "role" | "content">>).reverse();
+}
+
+/**
+ * Loads the most recent order verification state stored on messages.metadata.order_verification.
+ * Returns null when no verification has occurred yet in this conversation.
+ */
+export async function getOrderVerificationMetadata(
+  conversationId: string,
+): Promise<OrderVerificationMetadata | null> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("messages")
+    .select("id, metadata")
+    .eq("conversation_id", conversationId)
+    .order("id", { ascending: false })
+    .limit(50);
+
+  if (error) {
+    throw new Error(`getOrderVerificationMetadata failed: ${error.message}`);
+  }
+
+  for (const row of (data ?? []) as Array<{ metadata: Record<string, unknown> | null }>) {
+    if (row.metadata && typeof row.metadata === "object" && "order_verification" in row.metadata) {
+      return parseStoredVerificationMetadata(row.metadata.order_verification);
+    }
+  }
+  return null;
+}
+
+/**
+ * Merges fields into the latest message's metadata for a conversation (used to persist
+ * order_verification state without storing secrets). Preserves existing keys (e.g. client_hash).
+ */
+export async function mergeLatestMessageMetadata(
+  conversationId: string,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase
+    .from("messages")
+    .select("id, metadata")
+    .eq("conversation_id", conversationId)
+    .order("id", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(`mergeLatestMessageMetadata lookup failed: ${error.message}`);
+  if (!data) throw new Error(`mergeLatestMessageMetadata: no messages for conversation ${conversationId}`);
+  const current = (data.metadata && typeof data.metadata === "object") ? (data.metadata as Record<string, unknown>) : {};
+  const { error: upErr } = await supabase
+    .from("messages")
+    .update({ metadata: { ...current, ...patch } })
+    .eq("id", data.id);
+  if (upErr) throw new Error(`mergeLatestMessageMetadata update failed: ${upErr.message}`);
 }
 
 /** Updates last_message_at and updated_at after a message turn. */

@@ -10,7 +10,11 @@
     "test:rls": "tsx scripts/test-anon-rls.ts",
     "test:chat": "node --conditions=react-server --import tsx scripts/test-chat.ts",
     "test:gemini": "tsx scripts/test-gemini.ts",
-    "test:limits": "node --conditions=react-server --import tsx scripts/test-rate-limit.ts"
+    "test:limits": "node --conditions=react-server --import tsx scripts/test-rate-limit.ts",
+    "import:orders": "node --conditions=react-server --import tsx scripts/import-orders.ts",
+    "ingest:docs": "node --conditions=react-server --import tsx scripts/ingest-documents.ts",
+    "test:parsers": "tsx scripts/test-order-parsers.ts",
+    "test:orders": "node --conditions=react-server --import tsx scripts/test-orders.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.150",
