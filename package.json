@@ -18,7 +18,8 @@
     "test:rag": "node --conditions=react-server --import tsx scripts/test-rag-safety.ts",
     "test:tool-loop": "node --conditions=react-server --import tsx scripts/test-tool-loop.ts",
     "test:handoff": "node --conditions=react-server --import tsx scripts/test-handoff.ts",
-    "test:booking": "node --conditions=react-server --import tsx scripts/test-booking.ts"
+    "test:booking": "node --conditions=react-server --import tsx scripts/test-booking.ts",
+    "test:staff-auth": "node --conditions=react-server --import tsx scripts/test-staff-auth.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.150",

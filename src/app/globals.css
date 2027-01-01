@@ -8,3 +8,47 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+.staff-table {
+  border-collapse: collapse;
+  min-width: 760px;
+  text-align: left;
+  width: 100%;
+}
+
+.staff-table th,
+.staff-table td {
+  border-bottom: 1px solid #e5e7eb;
+  padding: 0.75rem 1rem;
+  vertical-align: top;
+}
+
+.staff-table th {
+  background: #f9fafb;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.staff-table a,
+.staff-evidence summary {
+  color: #1d4ed8;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.staff-evidence {
+  margin-top: 1rem;
+}
+
+.staff-evidence ul {
+  margin: 0.25rem 0 0 1.25rem;
+}
+
+.staff-message-user {
+  border-left: 4px solid #60a5fa;
+}
+
+.staff-message-assistant {
+  border-left: 4px solid #a78bfa;
+}

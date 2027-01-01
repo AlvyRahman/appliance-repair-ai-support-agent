@@ -45,6 +45,13 @@ const conversationCookieEnvSchema = z.object({
     .min(32, "Must be at least 32 characters (generate with `openssl rand -hex 32`)"),
 });
 
+const staffEnvSchema = z.object({
+  STAFF_LOGIN_PASSWORD: z.string().min(16, "Must be at least 16 characters"),
+  STAFF_SESSION_SECRET: z
+    .string()
+    .min(32, "Must be at least 32 characters (generate with `openssl rand -hex 32`)"),
+});
+
 function positiveIntWithDefault(defaultValue: number) {
   return z.preprocess(
     (value) => (value === undefined || value === "" ? undefined : Number(value)),
@@ -63,6 +70,7 @@ export type SupabaseServerEnv = z.infer<typeof supabaseEnvSchema>;
 export type ModelEnv = z.infer<typeof modelEnvSchema>;
 export type BusinessClockEnv = z.infer<typeof businessClockEnvSchema>;
 export type ConversationCookieEnv = z.infer<typeof conversationCookieEnvSchema>;
+export type StaffEnv = z.infer<typeof staffEnvSchema>;
 export type ChatLimitEnv = z.infer<typeof chatLimitEnvSchema>;
 
 function parseOrThrow<T>(schema: z.ZodType<T>, source: NodeJS.ProcessEnv, label: string): T {
@@ -94,6 +102,10 @@ export function getConversationCookieEnv(): ConversationCookieEnv {
 
 export function getConversationCookieSecret(): string {
   return getConversationCookieEnv().CONVERSATION_COOKIE_SECRET;
+}
+
+export function getStaffEnv(): StaffEnv {
+  return parseOrThrow(staffEnvSchema, process.env, "staff");
 }
 
 export function getChatLimitEnv(): ChatLimitEnv {

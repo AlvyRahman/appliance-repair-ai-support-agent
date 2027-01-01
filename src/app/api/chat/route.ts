@@ -18,6 +18,7 @@ import {
   hashClientIp,
 } from "@/lib/services/rate-limit-service";
 import { parseChatRequest } from "@/lib/validation/chat";
+import { createTraceId, logPipelineEvent } from "@/lib/logging/structured-log";
 
 export const runtime = "nodejs";
 
@@ -35,10 +36,20 @@ function tooManyRequests(retryAfterSeconds: number) {
 }
 
 export async function POST(request: Request) {
+  const traceId = createTraceId();
+  const requestStartedAt = Date.now();
+  logPipelineEvent({ traceId, stage: "request", outcome: "received" });
   let rawBody: unknown;
   try {
     rawBody = await request.json();
   } catch {
+    logPipelineEvent({
+      traceId,
+      stage: "request",
+      outcome: "invalid_json",
+      durationMs: Date.now() - requestStartedAt,
+      statusCode: 400,
+    });
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
@@ -49,6 +60,13 @@ export async function POST(request: Request) {
       const tooLong = parsed.error.issues.some(
         (issue) => issue.path[0] === "message" && issue.code === "too_big",
       );
+      logPipelineEvent({
+        traceId,
+        stage: "validation",
+        outcome: tooLong ? "message_too_long" : "invalid_request",
+        durationMs: Date.now() - requestStartedAt,
+        statusCode: 400,
+      });
       return NextResponse.json(
         {
           error: tooLong
@@ -65,6 +83,13 @@ export async function POST(request: Request) {
     // Rate limit by client IP first (including new conversations) before any DB writes or model calls.
     const clientLimit = await checkClientRateLimit(clientHash);
     if (!clientLimit.allowed) {
+      logPipelineEvent({
+        traceId,
+        stage: "rate_limit",
+        outcome: "client_limited",
+        durationMs: Date.now() - requestStartedAt,
+        statusCode: 429,
+      });
       return tooManyRequests(clientLimit.retryAfterSeconds);
     }
 
@@ -74,6 +99,13 @@ export async function POST(request: Request) {
       const cookieStore = await cookies();
       const rawCookie = cookieStore.get(conversationCookieName(requestedConversationId))?.value;
       if (!verifyConversationCookie(rawCookie, requestedConversationId)) {
+        logPipelineEvent({
+          traceId,
+          stage: "authorization",
+          outcome: "conversation_cookie_rejected",
+          durationMs: Date.now() - requestStartedAt,
+          statusCode: 403,
+        });
         return NextResponse.json(
           { error: "You do not have access to this conversation." },
           { status: 403 },
@@ -82,12 +114,26 @@ export async function POST(request: Request) {
 
       const existing = await getConversationById(requestedConversationId);
       if (!existing) {
+        logPipelineEvent({
+          traceId,
+          stage: "conversation",
+          outcome: "not_found",
+          durationMs: Date.now() - requestStartedAt,
+          statusCode: 404,
+        });
         return NextResponse.json({ error: "Conversation not found." }, { status: 404 });
       }
       conversationId = existing.id;
 
       const conversationLimit = await checkConversationRateLimit(conversationId);
       if (!conversationLimit.allowed) {
+        logPipelineEvent({
+          traceId,
+          stage: "rate_limit",
+          outcome: "conversation_limited",
+          durationMs: Date.now() - requestStartedAt,
+          statusCode: 429,
+        });
         return tooManyRequests(conversationLimit.retryAfterSeconds);
       }
     } else {
@@ -95,20 +141,31 @@ export async function POST(request: Request) {
       conversationId = created.id;
     }
 
-    const { reply } = await runChatTurn({ conversationId, message, clientHash });
+    const { reply } = await runChatTurn({ conversationId, message, clientHash, traceId });
     const response = NextResponse.json({ conversationId, message: reply });
 
     // Mint on creation and refresh maxAge on subsequent authenticated turns.
     const cookie = buildConversationCookie(conversationId);
     response.cookies.set(cookie.name, cookie.value, cookie.options);
 
+    logPipelineEvent({
+      traceId,
+      stage: "request",
+      outcome: "completed",
+      durationMs: Date.now() - requestStartedAt,
+      statusCode: 200,
+    });
     return response;
   } catch (err) {
-    const e = err as { name?: string; code?: string };
-    console.error("[api/chat] request failed", {
-      name: e?.name ?? "Error",
-      code: e?.code,
-      message: err instanceof Error ? err.message : undefined,
+    const e = err as { name?: string; code?: string; statusCode?: number };
+    logPipelineEvent({
+      traceId,
+      stage: "request",
+      outcome: "failed",
+      durationMs: Date.now() - requestStartedAt,
+      statusCode: 500,
+      errorName: e?.name ?? "Error",
+      errorCode: e?.code,
     });
     return NextResponse.json(
       {
