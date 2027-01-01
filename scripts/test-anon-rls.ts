@@ -121,6 +121,7 @@ async function main() {
     const rpcCases = [
       { fn: "search_knowledge_chunks", args: { query_embedding: dummyEmbedding, match_count: 3, min_similarity: 0.0 } },
       { fn: "replace_knowledge_chunks", args: { chunks: [] } },
+      { fn: "create_handoff_and_mark_conversation", args: { p_conversation_id: "00000000-0000-0000-0000-000000000000", p_reason_code: "person_requested", p_reason: "test", p_summary: "test summary", p_customer_name: "Test", p_customer_contact: "test@example.com" } },
     ] as const;
     for (const c of rpcCases) {
       checks += 1;

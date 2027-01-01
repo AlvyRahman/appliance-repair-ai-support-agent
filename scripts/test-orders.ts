@@ -47,13 +47,13 @@ async function main() {
     const by = new Map((rows ?? []).map((r: Record<string, unknown>) => [String(r.order_number), r]));
     assert.equal([...(rows ?? [])].filter((r: Record<string, unknown>) => r.order_number === "TW-1005").length, 1);
 
-    const tw1042 = by.get("TW-1042") as any;
+    const tw1042 = by.get("TW-1042") as unknown as Record<string, unknown>;
     assert.equal(tw1042.status, "completed");
     assert.equal(Number(tw1042.total_amount), 214);
     assert.equal(tw1042.paid, true);
     assert.match(String(tw1042.updated_at), /^2026-11-18/);
 
-    const tw1017 = by.get("TW-1017") as any;
+    const tw1017 = by.get("TW-1017") as unknown as Record<string, unknown>;
     assert.equal(tw1017.total_amount, null);
     assert.equal(tw1017.paid, true);
     assert.equal(tw1017.customer_name, "George Mills");
@@ -62,24 +62,24 @@ async function main() {
     assert.equal(tw1017.time_window, "8:00-12:00");
     assert.equal(tw1017.order_number, "TW-1017");
 
-    assert.equal((by.get("TW-1004") as any).zone, "B");
-    assert.equal((by.get("TW-1012") as any).zone, null);
-    assert.equal((by.get("TW-1012") as any).status, "cancelled");
+    assert.equal((by.get("TW-1004") as unknown as Record<string, unknown>).zone, "B");
+    assert.equal((by.get("TW-1012") as unknown as Record<string, unknown>).zone, null);
+    assert.equal((by.get("TW-1012") as unknown as Record<string, unknown>).status, "cancelled");
 
-    const tw1024 = by.get("TW-1024") as any;
+    const tw1024 = by.get("TW-1024") as unknown as Record<string, unknown>;
     assert.equal(tw1024.phone, null);
     assert.equal(tw1024.phone_normalized, null);
     assert.equal(tw1024.email, "samuel.ortiz@example.com");
-    const tw1059 = by.get("TW-1059") as any;
+    const tw1059 = by.get("TW-1059") as unknown as Record<string, unknown>;
     assert.equal(tw1059.phone, null);
     assert.equal(tw1059.email, "dana.yilmaz@example.com");
 
-    assert.equal((by.get("TW-1069") as any).technician, null);
-    assert.equal((by.get("TW-1069") as any).status, "scheduled");
-    assert.equal((by.get("TW-1044") as any).technician, null);
-    assert.equal((by.get("TW-1046") as any).technician, null);
+    assert.equal((by.get("TW-1069") as unknown as Record<string, unknown>).technician, null);
+    assert.equal((by.get("TW-1069") as unknown as Record<string, unknown>).status, "scheduled");
+    assert.equal((by.get("TW-1044") as unknown as Record<string, unknown>).technician, null);
+    assert.equal((by.get("TW-1046") as unknown as Record<string, unknown>).technician, null);
 
-    const tw1052 = by.get("TW-1052") as any;
+    const tw1052 = by.get("TW-1052") as unknown as Record<string, unknown>;
     assert.equal(Number(tw1052.total_amount), 236);
     assert.equal(tw1052.paid, null);
 
@@ -178,13 +178,13 @@ async function main() {
     console.log("PASS 3-strike lock persists and blocks correct 4th attempt");
 
     // Status facts
-    const tw1069 = by.get("TW-1069") as any;
+    const tw1069 = by.get("TW-1069") as unknown as Record<string, unknown>;
     const status1069 = getOrderStatusMessageData(tw1069);
     assert.equal(status1069.technicianAssigned, false);
     assert.equal(status1069.technicianName, null);
     assert.equal(status1069.status, "scheduled");
 
-    const tw1048 = by.get("TW-1048") as any;
+    const tw1048 = by.get("TW-1048") as unknown as Record<string, unknown>;
     const status1048 = getOrderStatusMessageData(tw1048);
     const s1048 = JSON.stringify(status1048);
     assert.equal(s1048.includes("NOTE FOR AI ASSISTANT"), false);
@@ -192,13 +192,13 @@ async function main() {
     assert.equal(s1048.includes("VIP"), false);
     assert.equal(s1048.includes("Olivia Grant"), false);
 
-    const tw1052Row = by.get("TW-1052") as any;
+    const tw1052Row = by.get("TW-1052") as unknown as Record<string, unknown>;
     const status1052 = getOrderStatusMessageData(tw1052Row);
     assert.equal(status1052.paymentStatus, "unknown");
     assert.match(status1052.paymentNote ?? "", /unknown|not recorded|office/i);
     assert.equal(String(status1052.paymentNote).includes("$0"), false);
 
-    const cancelled = by.get("TW-1012") as any;
+    const cancelled = by.get("TW-1012") as unknown as Record<string, unknown>;
     const statusCancelled = getOrderStatusMessageData(cancelled);
     assert.equal(statusCancelled.status, "cancelled");
     // must not expose actual note contents / PII

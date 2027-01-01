@@ -21,7 +21,7 @@ async function main() {
   assert(!stripped.includes("<!--"));
   const sections = extractSections("# Title\n\n## A\n\nPara\n\n## B\n\n- one\n- two\n");
   assert(sections.some(s => s.section.includes("A")));
-  const chunks = chunkSection({ section: "S", body: "- a\n- b\n- c\n\nParagraph two." } as any, 200);
+  const chunks = chunkSection({ section: "S", body: "- a\n- b\n- c\n\nParagraph two." } as unknown as Parameters<typeof chunkSection>[0], 200);
   assert(chunks.length >= 1);
   assert(chunks.some(c => c.includes("- a")));
   console.log("PASS chunking/comment stripping");

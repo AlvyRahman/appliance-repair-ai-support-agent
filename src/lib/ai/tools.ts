@@ -4,9 +4,11 @@ import { tool } from "ai";
 import { z } from "zod";
 import { getRelevantKnowledge, buildKnowledgeContext } from "@/lib/rag/knowledge-service";
 import { lookupOrderForConversation } from "@/lib/services/order-service";
+import { createHandoffForConversation } from "@/lib/services/handoff-service";
 import { getBusinessDateISO } from "@/lib/business-clock";
 import type { OrderVerificationMetadata } from "@/lib/validation/order";
 import { lookupOrderToolInputSchema } from "@/lib/validation/order";
+import { createHandoffInputSchema, HANDOFF_CONFIRMATION_MESSAGE } from "@/lib/validation/handoff";
 
 export interface EvidenceSource {
   chunk_id: number;
@@ -16,7 +18,7 @@ export interface EvidenceSource {
 
 export interface ToolOutcome {
   name: string;
-  outcome: "success" | "no_evidence" | "verified" | "failed" | "locked" | "error";
+  outcome: "success" | "no_evidence" | "verified" | "failed" | "locked" | "error" | "created";
   summary: string;
 }
 
@@ -55,7 +57,7 @@ export function createTurnCollector(initialVerificationState: OrderVerificationM
     },
     recordToolResult(result) {
       toolResults.push(result);
-      if (result.outcome === "success" || result.outcome === "verified") {
+      if (result.outcome === "success" || result.outcome === "verified" || result.outcome === "created") {
         if (evidenceStatus === "no_evidence") evidenceStatus = "supported";
       } else if (result.outcome === "no_evidence") {
         if (evidenceStatus !== "supported") evidenceStatus = "no_evidence";
@@ -171,6 +173,31 @@ export function buildSupportTools(params: {
             message: "I couldn't verify those order details right now. Please try again, or call our office on (555) 010-0100 for help.",
             locked: false,
             failedAttemptsRemaining: 0,
+          };
+        }
+      },
+    }),
+
+    createHandoff: tool({
+      description:
+        "Create a human handoff for the office team and mark the conversation handed off. Call ONLY after the customer has provided name and phone number or email, and you have a clear reason/summary. Use for: person requested, technician complaint, injury/damage, legal/press, unanswered question you cannot resolve from docs/tools, upset customer, refund request, cancel/reschedule request, data request, Care sign-up, Dunmore/Ashby warranty claim, or safety/data conflict.",
+      inputSchema: createHandoffInputSchema,
+      execute: async (input) => {
+        try {
+          const result = await createHandoffForConversation(conversationId, input);
+          collector.recordToolResult({ name: "createHandoff", outcome: "created", summary: `Handoff created (${result.reasonCode}).` });
+          return {
+            created: true,
+            ...result,
+            officePhone: "(555) 010-0100",
+          };
+        } catch {
+          collector.recordToolResult({ name: "createHandoff", outcome: "error", summary: "Handoff creation failed." });
+          return {
+            created: false,
+            message: "I couldn't pass this to the office team right now. Please call (555) 010-0100 for help.",
+            confirmationMessage: HANDOFF_CONFIRMATION_MESSAGE,
+            error: "handoff_failed",
           };
         }
       },
