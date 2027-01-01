@@ -194,6 +194,11 @@ values
     'discounts_apply_to',
     '"labour"'::jsonb,
     'Discounts apply to labour only, never parts, diagnostic fee or travel fees'
+  ),
+  (
+    'unverified_public_holiday_dates',
+    '[]'::jsonb,
+    'Public-holiday dates that cannot be assumed open; dates must be verified by the office'
   )
 on conflict (key) do update
   set value = excluded.value,

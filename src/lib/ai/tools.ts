@@ -5,6 +5,8 @@ import { z } from "zod";
 import { getRelevantKnowledge, buildKnowledgeContext } from "@/lib/rag/knowledge-service";
 import { lookupOrderForConversation } from "@/lib/services/order-service";
 import { createHandoffForConversation } from "@/lib/services/handoff-service";
+import { checkServiceEligibility, checkAvailability, createBookingForConversation } from "@/lib/services/booking-service";
+import { bookingEligibilityInputSchema, checkAvailabilityInputSchema, createBookingInputSchema } from "@/lib/validation/booking";
 import { getBusinessDateISO } from "@/lib/business-clock";
 import type { OrderVerificationMetadata } from "@/lib/validation/order";
 import { lookupOrderToolInputSchema } from "@/lib/validation/order";
@@ -18,7 +20,7 @@ export interface EvidenceSource {
 
 export interface ToolOutcome {
   name: string;
-  outcome: "success" | "no_evidence" | "verified" | "failed" | "locked" | "error" | "created";
+  outcome: "success" | "no_evidence" | "verified" | "failed" | "locked" | "error" | "created" | "rejected" | "not_available" | "confirmation_required";
   summary: string;
 }
 
@@ -92,6 +94,55 @@ export function buildSupportTools(params: {
   const { conversationId, collector } = params;
 
   return {
+    checkServiceEligibility: tool({
+      description: "Check whether appliance, brand and neighbourhood are eligible for Tidewell booking (supported appliance/brand and active Zone A/B service area). Always call before promising eligibility.",
+      inputSchema: bookingEligibilityInputSchema,
+      execute: async (input) => {
+        try {
+          const r = await checkServiceEligibility(input);
+          collector.recordToolResult({ name: "checkServiceEligibility", outcome: r.eligible ? "success" : "rejected", summary: r.eligible ? "Service eligibility passed." : `Not eligible: ${r.reasons.length} issue(s).` });
+          return r;
+        } catch {
+          collector.recordToolResult({ name: "checkServiceEligibility", outcome: "error", summary: "Eligibility check failed safely." });
+          return { eligible: false, reasons: ["Eligibility check is temporarily unavailable. Please try again or call (555) 010-0100."], normalized: { appliance: input.appliance, neighbourhood: input.neighbourhood } };
+        }
+      },
+    }),
+
+    checkAvailability: tool({
+      description: "Check slot availability (technician coverage, work schedule, closures, capacity from confirmed bookings and future scheduled orders, and TW-1069 reservation). Returns requested slot results and alternative slots actually available.",
+      inputSchema: checkAvailabilityInputSchema,
+      execute: async (input) => {
+        try {
+          const r = await checkAvailability(input);
+          collector.recordToolResult({ name: "checkAvailability", outcome: r.availableSlots.length > 0 ? "success" : "not_available", summary: r.availableSlots.length > 0 ? `Found ${r.availableSlots.length} available slot(s).` : "Requested slot unavailable." });
+          return r;
+        } catch {
+          collector.recordToolResult({ name: "checkAvailability", outcome: "error", summary: "Availability check failed safely." });
+          return { eligible: false, reasons: ["Availability check is temporarily unavailable. Please try again or call (555) 010-0100."], requested: input, availableSlots: [], alternatives: [] };
+        }
+      },
+    }),
+
+    createBooking: tool({
+      description: "Create a booking ONLY after customer confirms all booking details and eligibility/availability checks pass. Persists atomically with idempotency key. Never call before customerConfirmed=true. Returns booking confirmation or reasons + available alternatives.",
+      inputSchema: createBookingInputSchema,
+      execute: async (input) => {
+        try {
+          const r = await createBookingForConversation({ conversationId, input });
+          if (r.ok) {
+            collector.recordToolResult({ name: "createBooking", outcome: "created", summary: `Booking ${r.booking.bookingId} ${r.booking.wasExisting ? "already existed" : "created"} (${r.booking.bookingType}).` });
+            return r;
+          }
+          collector.recordToolResult({ name: "createBooking", outcome: r.error === "confirmation_required" ? "confirmation_required" : "rejected", summary: `Booking not created: ${r.error}` });
+          return r;
+        } catch {
+          collector.recordToolResult({ name: "createBooking", outcome: "error", summary: "Booking creation failed safely." });
+          return { ok: false, error: "booking_failed", reasons: ["Booking could not be completed safely. Please try again or call (555) 010-0100."] };
+        }
+      },
+    }),
+
     searchKnowledgeBase: tool({
       description:
         "Search Tidewell's active customer-facing knowledge (DOMAIN_RULES single source of truth) for pricing, policy, service area, appliance eligibility, safety, scheduling, and warranty facts. Use before answering factual policy/pricing/eligibility questions.",

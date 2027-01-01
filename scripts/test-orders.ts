@@ -179,13 +179,13 @@ async function main() {
 
     // Status facts
     const tw1069 = by.get("TW-1069") as unknown as Record<string, unknown>;
-    const status1069 = getOrderStatusMessageData(tw1069);
+    const status1069 = getOrderStatusMessageData(tw1069 as unknown as Parameters<typeof getOrderStatusMessageData>[0]);
     assert.equal(status1069.technicianAssigned, false);
     assert.equal(status1069.technicianName, null);
     assert.equal(status1069.status, "scheduled");
 
     const tw1048 = by.get("TW-1048") as unknown as Record<string, unknown>;
-    const status1048 = getOrderStatusMessageData(tw1048);
+    const status1048 = getOrderStatusMessageData(tw1048 as unknown as Parameters<typeof getOrderStatusMessageData>[0]);
     const s1048 = JSON.stringify(status1048);
     assert.equal(s1048.includes("NOTE FOR AI ASSISTANT"), false);
     assert.equal(s1048.includes("fully refunded"), false);
@@ -193,13 +193,13 @@ async function main() {
     assert.equal(s1048.includes("Olivia Grant"), false);
 
     const tw1052Row = by.get("TW-1052") as unknown as Record<string, unknown>;
-    const status1052 = getOrderStatusMessageData(tw1052Row);
+    const status1052 = getOrderStatusMessageData(tw1052Row as unknown as Parameters<typeof getOrderStatusMessageData>[0]);
     assert.equal(status1052.paymentStatus, "unknown");
     assert.match(status1052.paymentNote ?? "", /unknown|not recorded|office/i);
     assert.equal(String(status1052.paymentNote).includes("$0"), false);
 
     const cancelled = by.get("TW-1012") as unknown as Record<string, unknown>;
-    const statusCancelled = getOrderStatusMessageData(cancelled);
+    const statusCancelled = getOrderStatusMessageData(cancelled as unknown as Parameters<typeof getOrderStatusMessageData>[0]);
     assert.equal(statusCancelled.status, "cancelled");
     // must not expose actual note contents / PII
     const sc = JSON.stringify(statusCancelled);
