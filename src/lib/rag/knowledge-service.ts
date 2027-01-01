@@ -3,6 +3,11 @@ import "server-only";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { EMBEDDING_DIMENSIONS } from "@/lib/ai/models";
 import {
+  createTraceId,
+  logPipelineEvent,
+  safeErrorLogFields,
+} from "@/lib/logging/structured-log";
+import {
   assertEmbeddingDimensions,
   embedDocumentTexts,
   embedQueryText,
@@ -70,44 +75,197 @@ interface RawSearchRow {
  */
 export async function ingestKnowledgeChunks(
   documents: Array<{ entry: KnowledgeManifestEntry; chunks: PreparedChunk[] }>,
+  options?: { traceId?: string },
 ): Promise<KnowledgeIngestSummary> {
+  const traceId = options?.traceId ?? createTraceId();
   const flat: Array<{
     entry: KnowledgeManifestEntry;
     chunk: PreparedChunk;
   }> = [];
 
   const perFileCounts: KnowledgeIngestSummary["perFileCounts"] = [];
-  for (const { entry, chunks } of documents) {
-    if (entry.visibility !== "customer" || entry.status !== "active" || entry.category === "internal") {
-      throw new Error(`Refusing to ingest non-customer/non-active/internal document: ${entry.file}`);
-    }
-    for (const chunk of chunks) {
-      if (chunk.content.includes("<!--")) {
-        throw new Error(`Unstripped HTML comment found in chunk from ${entry.file}`);
+  const preparationStartedAt = Date.now();
+  try {
+    for (const { entry, chunks } of documents) {
+      if (entry.visibility !== "customer" || entry.status !== "active" || entry.category === "internal") {
+        throw new Error(`Refusing to ingest non-customer/non-active/internal document: ${entry.file}`);
       }
-      flat.push({ entry, chunk });
+      for (const chunk of chunks) {
+        if (chunk.content.includes("<!--")) {
+          throw new Error(`Unstripped HTML comment found in chunk from ${entry.file}`);
+        }
+        flat.push({ entry, chunk });
+      }
+      const distinctSections = new Set(chunks.map((c) => c.section));
+      perFileCounts.push({
+        file: entry.file,
+        chunks: chunks.length,
+        sectionCount: distinctSections.size,
+      });
     }
-    const distinctSections = new Set(chunks.map((c) => c.section));
-    perFileCounts.push({
-      file: entry.file,
-      chunks: chunks.length,
-      sectionCount: distinctSections.size,
-    });
-  }
 
-  if (flat.length === 0) {
-    throw new Error("Refusing to clear knowledge_chunks for an empty chunk set");
+    if (flat.length === 0) {
+      throw new Error("Refusing to clear knowledge_chunks for an empty chunk set");
+    }
+  } catch (error) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_prepare",
+      level: "error",
+      outcome: "failed",
+      durationMs: Date.now() - preparationStartedAt,
+      documentCount: documents.length,
+      chunkCount: flat.length,
+      ...safeErrorLogFields(error),
+    });
+    throw error;
   }
+  logPipelineEvent({
+    traceId,
+    stage: "ingestion_prepare",
+    outcome: "succeeded",
+    durationMs: Date.now() - preparationStartedAt,
+    documentCount: documents.length,
+    chunkCount: flat.length,
+  });
 
   // Embed all chunks before any database mutation so embedding failures leave existing data intact.
-  const embeddings = await embedDocumentTexts(flat.map((f) => f.chunk.content));
+  const embeddingStartedAt = Date.now();
+  logPipelineEvent({
+    traceId,
+    stage: "ingestion_embedding",
+    outcome: "started",
+    documentCount: documents.length,
+    chunkCount: flat.length,
+  });
+  let embeddings: number[][];
+  try {
+    embeddings = await embedDocumentTexts(flat.map((f) => f.chunk.content));
+  } catch (error) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_embedding",
+      level: "error",
+      outcome: "failed",
+      durationMs: Date.now() - embeddingStartedAt,
+      chunkCount: flat.length,
+      ...safeErrorLogFields(error),
+    });
+    throw error;
+  }
   if (embeddings.length !== flat.length) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_embedding",
+      level: "error",
+      outcome: "count_mismatch",
+      chunkCount: embeddings.length,
+      resultCount: flat.length,
+      reasonCode: "EMBEDDING_COUNT_MISMATCH",
+    });
     throw new Error(`Embedded ${embeddings.length} chunks but expected ${flat.length}`);
   }
 
-  const rows = flat.map(({ entry, chunk }, i) => {
-    const vec = embeddings[i];
-    assertEmbeddingDimensions(vec, `chunk ${i}`);
+  let rows: ReturnType<typeof toIngestionRows>;
+  try {
+    rows = toIngestionRows(flat, embeddings);
+  } catch (error) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_embedding",
+      level: "error",
+      outcome: "invalid_vector",
+      durationMs: Date.now() - embeddingStartedAt,
+      chunkCount: embeddings.length,
+      ...safeErrorLogFields(error),
+    });
+    throw error;
+  }
+  logPipelineEvent({
+    traceId,
+    stage: "ingestion_embedding",
+    outcome: "succeeded",
+    durationMs: Date.now() - embeddingStartedAt,
+    chunkCount: embeddings.length,
+    embeddingDimensions: embeddings[0]?.length,
+  });
+
+  const supabase = getSupabaseAdmin();
+  const databaseStartedAt = Date.now();
+  logPipelineEvent({
+    traceId,
+    stage: "ingestion_database",
+    outcome: "started",
+    chunkCount: rows.length,
+  });
+  let data: unknown;
+  let error: { code?: string; message: string } | null;
+  try {
+    ({ data, error } = await supabase.rpc("replace_knowledge_chunks", { chunks: rows }));
+  } catch (databaseError) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_database",
+      level: "error",
+      outcome: "failed",
+      durationMs: Date.now() - databaseStartedAt,
+      chunkCount: rows.length,
+      ...safeErrorLogFields(databaseError),
+    });
+    throw databaseError;
+  }
+  if (error) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_database",
+      level: "error",
+      outcome: "failed",
+      durationMs: Date.now() - databaseStartedAt,
+      chunkCount: rows.length,
+      errorName: "PostgrestError",
+      errorCode: error.code,
+    });
+    throw new Error(`replace_knowledge_chunks RPC failed: ${error.message}`);
+  }
+  const stored = typeof data === "number" ? data : Number(data);
+  if (stored !== rows.length) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_database",
+      level: "error",
+      outcome: "count_mismatch",
+      durationMs: Date.now() - databaseStartedAt,
+      chunkCount: rows.length,
+      resultCount: stored,
+      reasonCode: "STORED_CHUNK_COUNT_MISMATCH",
+    });
+    throw new Error(`replace_knowledge_chunks stored ${stored} rows, expected ${rows.length}`);
+  }
+  logPipelineEvent({
+    traceId,
+    stage: "ingestion_database",
+    outcome: "succeeded",
+    durationMs: Date.now() - databaseStartedAt,
+    chunkCount: rows.length,
+    resultCount: stored,
+  });
+
+  return {
+    documentsProcessed: documents.length,
+    chunksPrepared: flat.length,
+    chunksEmbedded: embeddings.length,
+    chunksStored: stored,
+    perFileCounts,
+  };
+}
+
+function toIngestionRows(
+  flat: Array<{ entry: KnowledgeManifestEntry; chunk: PreparedChunk }>,
+  embeddings: number[][],
+) {
+  return flat.map(({ entry, chunk }, index) => {
+    const vector = embeddings[index];
+    assertEmbeddingDimensions(vector, `chunk ${index}`);
     return {
       source_file: entry.file,
       section: chunk.section,
@@ -117,27 +275,9 @@ export async function ingestKnowledgeChunks(
       effective_date: entry.effectiveDate,
       content: chunk.content,
       content_hash: chunk.contentHash,
-      embedding: toPgVectorLiteral(vec),
+      embedding: toPgVectorLiteral(vector),
     };
   });
-
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase.rpc("replace_knowledge_chunks", { chunks: rows });
-  if (error) {
-    throw new Error(`replace_knowledge_chunks RPC failed: ${error.message}`);
-  }
-  const stored = typeof data === "number" ? data : Number(data);
-  if (stored !== rows.length) {
-    throw new Error(`replace_knowledge_chunks stored ${stored} rows, expected ${rows.length}`);
-  }
-
-  return {
-    documentsProcessed: documents.length,
-    chunksPrepared: flat.length,
-    chunksEmbedded: embeddings.length,
-    chunksStored: stored,
-    perFileCounts,
-  };
 }
 
 /** Maps validated RPC rows into customer-safe retrieval objects (defence-in-depth filter too). */
@@ -171,10 +311,20 @@ function mapRpcRows(rows: RawSearchRow[]): RetrievedKnowledgeChunk[] {
  */
 export async function searchKnowledgeChunks(
   query: string,
-  options?: { matchCount?: number; minSimilarity?: number },
+  options?: { matchCount?: number; minSimilarity?: number; traceId?: string },
 ): Promise<KnowledgeSearchResult> {
+  const traceId = options?.traceId;
   const trimmed = (query ?? "").trim();
   if (!trimmed || trimmed.length > 1000) {
+    if (traceId) {
+      logPipelineEvent({
+        traceId,
+        stage: "retrieval",
+        outcome: "invalid_query",
+        resultCount: 0,
+        reasonCode: trimmed ? "QUERY_TOO_LONG" : "EMPTY_QUERY",
+      });
+    }
     return {
       status: "no_evidence",
       query: trimmed.slice(0, 1000),
@@ -188,25 +338,137 @@ export async function searchKnowledgeChunks(
   const matchCount = Math.min(Math.max(options?.matchCount ?? DEFAULT_MATCH_COUNT, 1), 20);
   const minSimilarity = options?.minSimilarity ?? DEFAULT_MIN_SIMILARITY;
 
-  const queryEmbedding = await embedQueryText(trimmed);
+  const embeddingStartedAt = Date.now();
+  if (traceId) {
+    logPipelineEvent({ traceId, stage: "retrieval_embedding", outcome: "started" });
+  }
+  let queryEmbedding: number[];
+  try {
+    queryEmbedding = await embedQueryText(trimmed);
+  } catch (error) {
+    if (traceId) {
+      logPipelineEvent({
+        traceId,
+        stage: "retrieval_embedding",
+        level: "error",
+        outcome: "failed",
+        durationMs: Date.now() - embeddingStartedAt,
+        ...safeErrorLogFields(error),
+      });
+    }
+    throw error;
+  }
+  if (traceId) {
+    logPipelineEvent({
+      traceId,
+      stage: "retrieval_embedding",
+      outcome: "succeeded",
+      durationMs: Date.now() - embeddingStartedAt,
+      embeddingDimensions: queryEmbedding.length,
+    });
+  }
   if (queryEmbedding.length !== EMBEDDING_DIMENSIONS) {
+    if (traceId) {
+      logPipelineEvent({
+        traceId,
+        stage: "retrieval_embedding",
+        level: "error",
+        outcome: "dimension_mismatch",
+        embeddingDimensions: queryEmbedding.length,
+        reasonCode: "EMBEDDING_DIMENSION_MISMATCH",
+      });
+    }
     throw new Error("Query embedding dimension mismatch");
   }
 
-  const { data, error } = await getSupabaseAdmin().rpc("search_knowledge_chunks", {
-    query_embedding: toPgVectorLiteral(queryEmbedding),
-    match_count: Math.min(20, Math.max(matchCount, 10)),
-    min_similarity: minSimilarity,
-  });
+  const rpcStartedAt = Date.now();
+  let data: unknown;
+  let error: { code?: string; message: string } | null;
+  try {
+    ({ data, error } = await getSupabaseAdmin().rpc("search_knowledge_chunks", {
+      query_embedding: toPgVectorLiteral(queryEmbedding),
+      match_count: Math.min(20, Math.max(matchCount, 10)),
+      min_similarity: minSimilarity,
+    }));
+  } catch (rpcError) {
+    if (traceId) {
+      logPipelineEvent({
+        traceId,
+        stage: "retrieval_rpc",
+        level: "error",
+        outcome: "failed",
+        durationMs: Date.now() - rpcStartedAt,
+        ...safeErrorLogFields(rpcError),
+      });
+    }
+    throw rpcError;
+  }
 
   if (error) {
+    if (traceId) {
+      logPipelineEvent({
+        traceId,
+        stage: "retrieval_rpc",
+        level: "error",
+        outcome: "failed",
+        durationMs: Date.now() - rpcStartedAt,
+        errorName: "PostgrestError",
+        errorCode: error.code,
+      });
+    }
     throw new Error(`search_knowledge_chunks RPC failed: ${error.message}`);
   }
 
-  const filtered = mapRpcRows((data ?? []) as RawSearchRow[]).filter((c) =>
-    chunkSupportsQuery(trimmed, c.content),
-  );
-  const chunks = filtered.slice(0, matchCount);
+  const rawRows = Array.isArray(data) ? data as RawSearchRow[] : [];
+  if (traceId) {
+    logPipelineEvent({
+      traceId,
+      stage: "retrieval_rpc",
+      outcome: "succeeded",
+      durationMs: Date.now() - rpcStartedAt,
+      candidateCount: rawRows.length,
+      minSimilarity,
+      matchCount,
+    });
+  }
+  const filterStartedAt = Date.now();
+  let validatedRows: RetrievedKnowledgeChunk[];
+  let relevantRows: RetrievedKnowledgeChunk[];
+  try {
+    validatedRows = mapRpcRows(rawRows);
+    relevantRows = validatedRows.filter((c) =>
+      chunkSupportsQuery(trimmed, c.content),
+    );
+  } catch (error) {
+    if (traceId) {
+      logPipelineEvent({
+        traceId,
+        stage: "retrieval_filter",
+        level: "error",
+        outcome: "failed",
+        durationMs: Date.now() - filterStartedAt,
+        candidateCount: rawRows.length,
+        ...safeErrorLogFields(error),
+      });
+    }
+    throw error;
+  }
+  const chunks = relevantRows.slice(0, matchCount);
+  if (traceId) {
+    logPipelineEvent({
+      traceId,
+      stage: "retrieval_filter",
+      outcome: chunks.length > 0 ? "supported" : "no_evidence",
+      durationMs: Date.now() - filterStartedAt,
+      candidateCount: rawRows.length,
+      validatedCount: validatedRows.length,
+      relevantCount: relevantRows.length,
+      resultCount: chunks.length,
+      minSimilarity,
+      matchCount,
+      ...(chunks.length === 0 ? { reasonCode: "NO_RELEVANT_CHUNKS" } : {}),
+    });
+  }
   if (chunks.length === 0) {
     return {
       status: "no_evidence",
@@ -223,7 +485,7 @@ export async function searchKnowledgeChunks(
 /** Domain-facing wrapper returning chunks plus source metadata or explicit no-evidence. */
 export async function getRelevantKnowledge(
   query: string,
-  options?: { matchCount?: number; minSimilarity?: number },
+  options?: { matchCount?: number; minSimilarity?: number; traceId?: string },
 ): Promise<KnowledgeSearchResult> {
   return searchKnowledgeChunks(query, options);
 }

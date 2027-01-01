@@ -7,7 +7,11 @@ import { buildSystemPrompt, PROMPT_VERSION } from "@/lib/ai/system-prompt";
 import { detectSafetyIssue, getSafetyReply } from "@/lib/ai/safety";
 import { buildSupportTools, buildEvidenceMetadata, createTurnCollector } from "@/lib/ai/tools";
 import { getModelEnv } from "@/lib/env";
-import { createTraceId, logPipelineEvent } from "@/lib/logging/structured-log";
+import {
+  createTraceId,
+  logPipelineEvent,
+  safeErrorLogFields,
+} from "@/lib/logging/structured-log";
 import {
   getOrderVerificationMetadata,
   loadRecentMessages,
@@ -20,15 +24,6 @@ const MAX_HISTORY_MESSAGES = 10;
 export const MODEL_FALLBACK_REPLY =
   "Sorry, our chat assistant is temporarily unable to generate a reply. " +
   "Please try again shortly or call our office on (555) 010-0100 for help.";
-
-function sanitizeError(err: unknown) {
-  const e = err as { name?: string; statusCode?: number; code?: string };
-  return {
-    errorName: e?.name ?? "Error",
-    statusCode: e?.statusCode,
-    errorCode: e?.code,
-  };
-}
 
 function getModelLogName(model: LanguageModel): string {
   if (typeof model === "string") return model;
@@ -73,17 +68,21 @@ export async function runSupportAgent(params: {
       promptVersion: PROMPT_VERSION,
       inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens,
+      finishReason: result.finishReason,
+      stepCount: result.steps.length,
+      returnedText: result.text,
     });
     return result.text;
   } catch (err) {
     logPipelineEvent({
       traceId: params.collector.traceId,
       stage: "generation",
+      level: "error",
       outcome: "failed",
       durationMs: Date.now() - startedAt,
       model: modelName,
       promptVersion: PROMPT_VERSION,
-      ...sanitizeError(err),
+      ...safeErrorLogFields(err),
     });
     throw err;
   }
@@ -126,7 +125,7 @@ export async function runChatTurn(params: {
       conversationId: params.conversationId,
       role: "assistant",
       content: reply,
-      metadata: {},
+      metadata: { pipeline_trace_id: traceId },
     });
     await touchConversation(params.conversationId);
     logPipelineEvent({
@@ -156,9 +155,10 @@ export async function runChatTurn(params: {
     logPipelineEvent({
       traceId,
       stage: "context",
+      level: "error",
       outcome: "failed",
       durationMs: Date.now() - contextStartedAt,
-      ...sanitizeError(err),
+      ...safeErrorLogFields(err),
     });
     const reply = MODEL_FALLBACK_REPLY;
     try {
@@ -166,15 +166,16 @@ export async function runChatTurn(params: {
         conversationId: params.conversationId,
         role: "assistant",
         content: reply,
-        metadata: { fallback: true },
+        metadata: { fallback: true, pipeline_trace_id: traceId },
       });
       await touchConversation(params.conversationId);
     } catch (persistError) {
       logPipelineEvent({
         traceId,
         stage: "persistence",
+        level: "error",
         outcome: "fallback_save_failed",
-        ...sanitizeError(persistError),
+        ...safeErrorLogFields(persistError),
       });
     }
     return { reply, usedFallback: true };
@@ -196,13 +197,14 @@ export async function runChatTurn(params: {
     logPipelineEvent({
       traceId,
       stage: "chat_turn",
+      level: "warn",
       outcome: "model_fallback",
-      ...sanitizeError(err),
+      ...safeErrorLogFields(err),
     });
   }
 
   const evidence = buildEvidenceMetadata(collector);
-  const assistantMetadata: Record<string, unknown> = {};
+  const assistantMetadata: Record<string, unknown> = { pipeline_trace_id: traceId };
   if (usedFallback) assistantMetadata.fallback = true;
   if (collector.verificationState) assistantMetadata.order_verification = collector.verificationState;
   if (!usedFallback && evidence) Object.assign(assistantMetadata, evidence);
@@ -227,8 +229,9 @@ export async function runChatTurn(params: {
     logPipelineEvent({
       traceId,
       stage: "persistence",
+      level: "error",
       outcome: "assistant_save_failed",
-      ...sanitizeError(err),
+      ...safeErrorLogFields(err),
     });
   }
 

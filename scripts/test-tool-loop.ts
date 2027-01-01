@@ -34,6 +34,10 @@ async function main() {
     assert.equal(rows.length, 2);
     assert.equal(rows[1].role, "assistant");
     assert.match(String(rows[1].content), /does not repair gas appliances/i);
+    assert.match(
+      String((rows[1].metadata as Record<string, unknown>)?.pipeline_trace_id),
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
     console.log("PASS safety short-circuit bypasses model");
 
     // Tool direct execution: lookupOrder records verification state and hides secrets.

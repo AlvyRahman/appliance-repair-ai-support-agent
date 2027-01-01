@@ -11,7 +11,12 @@ import { getBusinessDateISO } from "@/lib/business-clock";
 import type { OrderVerificationMetadata } from "@/lib/validation/order";
 import { lookupOrderToolInputSchema } from "@/lib/validation/order";
 import { createHandoffInputSchema, HANDOFF_CONFIRMATION_MESSAGE } from "@/lib/validation/handoff";
-import { createTraceId, logPipelineEvent } from "@/lib/logging/structured-log";
+import {
+  createTraceId,
+  logPipelineEvent,
+  safeErrorLogFields,
+  type PipelineLogEvent,
+} from "@/lib/logging/structured-log";
 
 export interface EvidenceSource {
   chunk_id: number;
@@ -33,8 +38,11 @@ export interface TurnCollector {
   sources: EvidenceSource[];
   toolResults: ToolOutcome[];
   verificationState: OrderVerificationMetadata | null;
-  recordSource(source: EvidenceSource): void;
-  recordToolResult(result: ToolOutcome): void;
+  recordSource(source: EvidenceSource, returnedText?: string): void;
+  recordToolResult(
+    result: ToolOutcome,
+    diagnostics?: Pick<PipelineLogEvent, "errorName" | "errorCode" | "statusCode" | "reasonCode" | "resultCount">,
+  ): void;
   setVerificationState(state: OrderVerificationMetadata): void;
 }
 
@@ -58,7 +66,7 @@ export function createTurnCollector(
     get verificationState() {
       return verificationState;
     },
-    recordSource(source) {
+    recordSource(source, returnedText) {
       const key = `${source.chunk_id}:${source.source_file}:${source.section ?? ""}`;
       if (sourceKeys.has(key)) return;
       sourceKeys.add(key);
@@ -70,16 +78,25 @@ export function createTurnCollector(
         outcome: "chunk_retrieved",
         chunkIds: [source.chunk_id],
         scores: source.similarity === undefined ? undefined : [source.similarity],
+        sourceFile: source.source_file,
+        section: source.section,
+        returnedText,
       });
     },
-    recordToolResult(result) {
+    recordToolResult(result, diagnostics) {
       toolResults.push(result);
       logPipelineEvent({
         traceId,
         stage: "tool",
+        level: result.outcome === "error"
+          ? "error"
+          : result.outcome === "rejected" || result.outcome === "not_available"
+            ? "warn"
+            : "info",
         toolName: result.name,
         outcome: result.outcome,
         durationMs: result.durationMs,
+        ...diagnostics,
       });
       if (result.outcome === "success" || result.outcome === "verified" || result.outcome === "created") {
         if (evidenceStatus === "no_evidence") evidenceStatus = "supported";
@@ -125,8 +142,11 @@ export function buildSupportTools(params: {
           const r = await checkServiceEligibility(input);
           collector.recordToolResult({ name: "checkServiceEligibility", outcome: r.eligible ? "success" : "rejected", summary: r.eligible ? "Service eligibility passed." : `Not eligible: ${r.reasons.length} issue(s).`, durationMs: Date.now() - startedAt });
           return r;
-        } catch {
-          collector.recordToolResult({ name: "checkServiceEligibility", outcome: "error", summary: "Eligibility check failed safely.", durationMs: Date.now() - startedAt });
+        } catch (error) {
+          collector.recordToolResult(
+            { name: "checkServiceEligibility", outcome: "error", summary: "Eligibility check failed safely.", durationMs: Date.now() - startedAt },
+            safeErrorLogFields(error),
+          );
           return { eligible: false, reasons: ["Eligibility check is temporarily unavailable. Please try again or call (555) 010-0100."], normalized: { appliance: input.appliance, neighbourhood: input.neighbourhood } };
         }
       },
@@ -141,8 +161,11 @@ export function buildSupportTools(params: {
           const r = await checkAvailability(input);
           collector.recordToolResult({ name: "checkAvailability", outcome: r.availableSlots.length > 0 ? "success" : "not_available", summary: r.availableSlots.length > 0 ? `Found ${r.availableSlots.length} available slot(s).` : "Requested slot unavailable.", durationMs: Date.now() - startedAt });
           return r;
-        } catch {
-          collector.recordToolResult({ name: "checkAvailability", outcome: "error", summary: "Availability check failed safely.", durationMs: Date.now() - startedAt });
+        } catch (error) {
+          collector.recordToolResult(
+            { name: "checkAvailability", outcome: "error", summary: "Availability check failed safely.", durationMs: Date.now() - startedAt },
+            safeErrorLogFields(error),
+          );
           return { eligible: false, reasons: ["Availability check is temporarily unavailable. Please try again or call (555) 010-0100."], requested: input, availableSlots: [], alternatives: [] };
         }
       },
@@ -156,13 +179,22 @@ export function buildSupportTools(params: {
         try {
           const r = await createBookingForConversation({ conversationId, input });
           if (r.ok) {
-            collector.recordToolResult({ name: "createBooking", outcome: "created", summary: `Booking ${r.booking.bookingId} ${r.booking.wasExisting ? "already existed" : "created"} (${r.booking.bookingType}).`, durationMs: Date.now() - startedAt });
+            collector.recordToolResult(
+              { name: "createBooking", outcome: "created", summary: `Booking ${r.booking.bookingId} ${r.booking.wasExisting ? "already existed" : "created"} (${r.booking.bookingType}).`, durationMs: Date.now() - startedAt },
+              { resultCount: 1 },
+            );
             return r;
           }
-          collector.recordToolResult({ name: "createBooking", outcome: r.error === "confirmation_required" ? "confirmation_required" : "rejected", summary: `Booking not created: ${r.error}`, durationMs: Date.now() - startedAt });
+          collector.recordToolResult(
+            { name: "createBooking", outcome: r.error === "confirmation_required" ? "confirmation_required" : "rejected", summary: `Booking not created: ${r.error}`, durationMs: Date.now() - startedAt },
+            { reasonCode: r.error },
+          );
           return r;
-        } catch {
-          collector.recordToolResult({ name: "createBooking", outcome: "error", summary: "Booking creation failed safely.", durationMs: Date.now() - startedAt });
+        } catch (error) {
+          collector.recordToolResult(
+            { name: "createBooking", outcome: "error", summary: "Booking creation failed safely.", durationMs: Date.now() - startedAt },
+            safeErrorLogFields(error),
+          );
           return { ok: false, error: "booking_failed", reasons: ["Booking could not be completed safely. Please try again or call (555) 010-0100."] };
         }
       },
@@ -177,9 +209,15 @@ export function buildSupportTools(params: {
       execute: async ({ query }) => {
         const startedAt = Date.now();
         try {
-          const result = await getRelevantKnowledge(query, { matchCount: 5 });
+          const result = await getRelevantKnowledge(query, {
+            matchCount: 5,
+            traceId: collector.traceId,
+          });
           if (result.status === "no_evidence") {
-            collector.recordToolResult({ name: "searchKnowledgeBase", outcome: "no_evidence", summary: "No relevant active customer-facing evidence found.", durationMs: Date.now() - startedAt });
+            collector.recordToolResult(
+              { name: "searchKnowledgeBase", outcome: "no_evidence", summary: "No relevant active customer-facing evidence found.", durationMs: Date.now() - startedAt },
+              { resultCount: 0 },
+            );
             return {
               status: "no_evidence" as const,
               message: "No relevant active customer-facing Tidewell documents were found for this question.",
@@ -187,16 +225,25 @@ export function buildSupportTools(params: {
             };
           }
           for (const c of result.chunks) {
-            collector.recordSource({ chunk_id: c.chunkId, source_file: c.sourceFile, section: c.section, similarity: c.similarity });
+            collector.recordSource(
+              { chunk_id: c.chunkId, source_file: c.sourceFile, section: c.section, similarity: c.similarity },
+              c.content,
+            );
           }
-          collector.recordToolResult({ name: "searchKnowledgeBase", outcome: "success", summary: `Retrieved ${result.chunks.length} chunk(s).`, durationMs: Date.now() - startedAt });
+          collector.recordToolResult(
+            { name: "searchKnowledgeBase", outcome: "success", summary: `Retrieved ${result.chunks.length} chunk(s).`, durationMs: Date.now() - startedAt },
+            { resultCount: result.chunks.length },
+          );
           return {
             status: "supported" as const,
             context: buildKnowledgeContext(result.chunks),
             sources: result.chunks.map((c) => ({ chunk_id: c.chunkId, source_file: c.sourceFile, section: c.section, effective_date: c.effectiveDate, similarity: c.similarity })),
           };
-        } catch {
-          collector.recordToolResult({ name: "searchKnowledgeBase", outcome: "error", summary: "Knowledge search failed safely.", durationMs: Date.now() - startedAt });
+        } catch (error) {
+          collector.recordToolResult(
+            { name: "searchKnowledgeBase", outcome: "error", summary: "Knowledge search failed safely.", durationMs: Date.now() - startedAt },
+            safeErrorLogFields(error),
+          );
           return {
             status: "no_evidence" as const,
             message: "Knowledge search is temporarily unavailable. Do not guess; direct the customer to the office on (555) 010-0100.",
@@ -245,8 +292,11 @@ export function buildSupportTools(params: {
             locked: result.locked,
             failedAttemptsRemaining: result.failedAttemptsRemaining,
           };
-        } catch {
-          collector.recordToolResult({ name: "lookupOrder", outcome: "error", summary: "Order lookup failed safely.", durationMs: Date.now() - startedAt });
+        } catch (error) {
+          collector.recordToolResult(
+            { name: "lookupOrder", outcome: "error", summary: "Order lookup failed safely.", durationMs: Date.now() - startedAt },
+            safeErrorLogFields(error),
+          );
           return {
             verified: false,
             message: "I couldn't verify those order details right now. Please try again, or call our office on (555) 010-0100 for help.",
@@ -271,8 +321,11 @@ export function buildSupportTools(params: {
             ...result,
             officePhone: "(555) 010-0100",
           };
-        } catch {
-          collector.recordToolResult({ name: "createHandoff", outcome: "error", summary: "Handoff creation failed.", durationMs: Date.now() - startedAt });
+        } catch (error) {
+          collector.recordToolResult(
+            { name: "createHandoff", outcome: "error", summary: "Handoff creation failed.", durationMs: Date.now() - startedAt },
+            safeErrorLogFields(error),
+          );
           return {
             created: false,
             message: "I couldn't pass this to the office team right now. Please call (555) 010-0100 for help.",

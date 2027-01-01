@@ -5,9 +5,7 @@ import type { MessageRow } from "@/lib/services/conversation-service";
 
 type EvidenceView = {
   status: string;
-  reason?: string;
-  sources: Array<{ chunkId: number; sourceFile: string; section: string | null; similarity?: number }>;
-  toolResults: Array<{ name: string; outcome: string; summary: string }>;
+  sources: Array<{ sourceFile: string; section: string | null }>;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -20,40 +18,43 @@ function getEvidence(message: MessageRow): EvidenceView | null {
     : null;
   if (!evidence) return null;
 
+  const seenSources = new Set<string>();
   const sources = Array.isArray(evidence.sources)
     ? evidence.sources.flatMap((source): EvidenceView["sources"] => {
         if (!isRecord(source)) return [];
         if (
-          typeof source.chunk_id !== "number" ||
           typeof source.source_file !== "string" ||
           !(typeof source.section === "string" || source.section === null)
         ) return [];
-        return [{
-          chunkId: source.chunk_id,
-          sourceFile: source.source_file,
-          section: source.section,
-          ...(typeof source.similarity === "number" ? { similarity: source.similarity } : {}),
-        }];
-      })
-    : [];
-  const toolResults = Array.isArray(evidence.tool_results)
-    ? evidence.tool_results.flatMap((result): EvidenceView["toolResults"] => {
-        if (
-          !isRecord(result) ||
-          typeof result.name !== "string" ||
-          typeof result.outcome !== "string" ||
-          typeof result.summary !== "string"
-        ) return [];
-        return [{ name: result.name, outcome: result.outcome, summary: result.summary }];
+        const key = `${source.source_file}\u0000${source.section ?? ""}`;
+        if (seenSources.has(key)) return [];
+        seenSources.add(key);
+        return [{ sourceFile: source.source_file, section: source.section }];
       })
     : [];
 
   return {
     status: typeof evidence.status === "string" ? evidence.status : "unknown",
-    ...(typeof evidence.reason === "string" ? { reason: evidence.reason } : {}),
     sources,
-    toolResults,
   };
+}
+
+function getPipelineTraceId(message: MessageRow): string | null {
+  if (!isRecord(message.metadata)) return null;
+  return typeof message.metadata.pipeline_trace_id === "string"
+    ? message.metadata.pipeline_trace_id
+    : null;
+}
+
+function MessagePipelineTrace({ message }: { message: MessageRow }) {
+  const traceId = getPipelineTraceId(message);
+  if (!traceId) return null;
+
+  return (
+    <Text fontSize="xs" color="fg.muted" mt={2}>
+      Pipeline trace: <code>{traceId}</code>
+    </Text>
+  );
 }
 
 function formatTimestamp(value: string): string {
@@ -71,28 +72,13 @@ function MessageEvidence({ message }: { message: MessageRow }) {
     <details className="staff-evidence">
       <summary>Why this answer?</summary>
       <Text fontSize="sm" mt={2}>Evidence status: {evidence.status}</Text>
-      {evidence.reason ? <Text fontSize="sm">Recorded basis: {evidence.reason}</Text> : null}
       {evidence.sources.length > 0 ? (
         <Box mt={3}>
-          <Text fontSize="sm" fontWeight="semibold">Retrieved sources</Text>
+          <Text fontSize="sm" fontWeight="semibold">Retrieved Documents</Text>
           <ul>
             {evidence.sources.map((source) => (
-              <li key={`${source.chunkId}:${source.sourceFile}`}>
+              <li key={`${source.sourceFile}:${source.section ?? ""}`}>
                 {source.sourceFile}{source.section ? ` — ${source.section}` : ""}
-                {" "} (chunk {source.chunkId}
-                {source.similarity !== undefined ? `, score ${source.similarity.toFixed(3)}` : ""})
-              </li>
-            ))}
-          </ul>
-        </Box>
-      ) : null}
-      {evidence.toolResults.length > 0 ? (
-        <Box mt={3}>
-          <Text fontSize="sm" fontWeight="semibold">Tool outcomes</Text>
-          <ul>
-            {evidence.toolResults.map((result, index) => (
-              <li key={`${result.name}:${index}`}>
-                <strong>{result.name}</strong> — {result.outcome}: {result.summary}
               </li>
             ))}
           </ul>
@@ -133,6 +119,7 @@ export default async function StaffConversationPage({
           <Text fontWeight="semibold" textTransform="capitalize">{message.role}</Text>
           <Text fontSize="sm" color="fg.muted" mb={3}>{formatTimestamp(message.created_at)}</Text>
           <Text whiteSpace="pre-wrap" overflowWrap="anywhere">{message.content}</Text>
+          <MessagePipelineTrace message={message} />
           {message.role === "assistant" ? <MessageEvidence message={message} /> : null}
         </Box>
       ))}

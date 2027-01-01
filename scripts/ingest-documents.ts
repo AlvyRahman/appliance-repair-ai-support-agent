@@ -1,5 +1,10 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
+import {
+  createTraceId,
+  logPipelineEvent,
+  safeErrorLogFields,
+} from "../src/lib/logging/structured-log";
 
 // Load .env.local without overriding variables already set on the command line.
 if (existsSync(".env.local")) {
@@ -10,6 +15,9 @@ if (existsSync(".env.local")) {
   }
 }
 
+const traceId = createTraceId();
+const ingestionStartedAt = Date.now();
+
 async function main() {
   const knowledgeDir = path.resolve(process.cwd(), "knowledge");
   const { loadApprovedKnowledgeSources, buildDocumentChunks } = await import(
@@ -19,7 +27,33 @@ async function main() {
   const { getSupabaseAdmin } = await import("../src/lib/db/supabase");
 
   console.log("=== Tidewell Knowledge Ingestion Report ===");
-  const { manifest, included, excluded } = loadApprovedKnowledgeSources(knowledgeDir);
+  console.log(`Run trace ID:          ${traceId}`);
+  logPipelineEvent({ traceId, stage: "ingestion", outcome: "started" });
+  const manifestStartedAt = Date.now();
+  logPipelineEvent({ traceId, stage: "ingestion_manifest", outcome: "started" });
+  let approvedSources: ReturnType<typeof loadApprovedKnowledgeSources>;
+  try {
+    approvedSources = loadApprovedKnowledgeSources(knowledgeDir);
+  } catch (error) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_manifest",
+      level: "error",
+      outcome: "failed",
+      durationMs: Date.now() - manifestStartedAt,
+      ...safeErrorLogFields(error),
+    });
+    throw error;
+  }
+  const { manifest, included, excluded } = approvedSources;
+  logPipelineEvent({
+    traceId,
+    stage: "ingestion_manifest",
+    outcome: "succeeded",
+    durationMs: Date.now() - manifestStartedAt,
+    documentCount: included.length,
+    excludedCount: excluded.length,
+  });
   console.log(`Manifest version:       ${manifest.version}`);
   console.log(`Manifest entries:       ${manifest.documents.length}`);
   console.log(`Included documents:     ${included.length}`);
@@ -34,6 +68,7 @@ async function main() {
   }
 
   const failures: Array<{ file: string; error: string }> = [];
+  const chunkingStartedAt = Date.now();
   const prepared: Array<{
     entry: (typeof included)[number]["entry"];
     chunks: ReturnType<typeof buildDocumentChunks>;
@@ -59,11 +94,30 @@ async function main() {
   }
 
   if (failures.length > 0) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_chunking",
+      level: "error",
+      outcome: "failed",
+      durationMs: Date.now() - chunkingStartedAt,
+      documentCount: prepared.length,
+      chunkCount: prepared.reduce((count, item) => count + item.chunks.length, 0),
+      reasonCode: "CHUNKING_FAILED",
+    });
     console.error("\nChunking failures occurred:");
     for (const f of failures) console.error(`  ${f.file}: ${f.error}`);
     process.exit(1);
   }
 
+  const preparedChunkCount = prepared.reduce((count, item) => count + item.chunks.length, 0);
+  logPipelineEvent({
+    traceId,
+    stage: "ingestion_chunking",
+    outcome: "succeeded",
+    durationMs: Date.now() - chunkingStartedAt,
+    documentCount: prepared.length,
+    chunkCount: preparedChunkCount,
+  });
   console.log("\n--- Chunking per included file ---");
   for (const { entry, chunks } of prepared) {
     const maxLen = Math.max(...chunks.map((c) => c.content.length));
@@ -74,8 +128,16 @@ async function main() {
 
   let summary;
   try {
-    summary = await ingestKnowledgeChunks(prepared);
+    summary = await ingestKnowledgeChunks(prepared, { traceId });
   } catch (err) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion",
+      level: "error",
+      outcome: "failed",
+      durationMs: Date.now() - ingestionStartedAt,
+      ...safeErrorLogFields(err),
+    });
     console.error(
       "\nEmbedding / database ingestion FAILED (existing rows untouched if before atomic swap):",
       err instanceof Error ? err.message : err,
@@ -91,10 +153,20 @@ async function main() {
 
   // Query DB to verify persisted state matches manifest and contains zero unsafe content.
   const supabase = getSupabaseAdmin();
+  const verificationStartedAt = Date.now();
   const { data: rows, error } = await supabase
     .from("knowledge_chunks")
-    .select("source_file, category, visibility, status, section, content, embedding");
+    .select("id, source_file, category, visibility, status, section, effective_date, content, embedding");
   if (error) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_verification",
+      level: "error",
+      outcome: "failed",
+      durationMs: Date.now() - verificationStartedAt,
+      errorName: "PostgrestError",
+      errorCode: error.code,
+    });
     console.error("Failed to verify stored knowledge_chunks:", error.message);
     process.exit(1);
   }
@@ -126,20 +198,66 @@ async function main() {
   console.log("\n--- Sample stored chunks (first 2) ---");
   for (const sample of allRows.slice(0, 2)) {
     console.log(`  source=${sample.source_file} | section=${sample.section}`);
-    console.log(`  preview: ${String(sample.content).slice(0, 240).replace(/\n/g, " ")}...`);
   }
 
   console.log("\n--- Sample verification queries (no embeddings returned here) ---");
   if (problems.length > 0) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_verification",
+      level: "error",
+      outcome: "failed",
+      durationMs: Date.now() - verificationStartedAt,
+      resultCount: allRows.length,
+      reasonCode: "DATABASE_SAFETY_VERIFICATION_FAILED",
+    });
     console.error("\nDatabase safety verification FAILED:");
     for (const p of Array.from(new Set(problems)).slice(0, 20)) console.error(`  ${p}`);
     process.exit(1);
   }
 
+  for (const row of allRows) {
+    logPipelineEvent({
+      traceId,
+      stage: "ingestion_verification",
+      outcome: "chunk_verified",
+      chunkIds: [Number(row.id)],
+      sourceFile: String(row.source_file),
+      section: typeof row.section === "string" ? row.section : null,
+      category: typeof row.category === "string" ? row.category : null,
+      effectiveDate: typeof row.effective_date === "string" ? row.effective_date : null,
+      returnedText: String(row.content ?? ""),
+    });
+  }
+
+  logPipelineEvent({
+    traceId,
+    stage: "ingestion_verification",
+    outcome: "succeeded",
+    durationMs: Date.now() - verificationStartedAt,
+    resultCount: allRows.length,
+    documentCount: included.length,
+  });
+  logPipelineEvent({
+    traceId,
+    stage: "ingestion",
+    outcome: "completed",
+    durationMs: Date.now() - ingestionStartedAt,
+    documentCount: included.length,
+    chunkCount: summary.chunksStored,
+  });
   console.log(`\nPASS: ${allRows.length} active customer-visible chunks verified in knowledge_chunks from ${included.length} manifest-approved documents; 0 excluded documents present.`);
 }
 
 main().catch((err) => {
+  logPipelineEvent({
+    traceId,
+    stage: "ingestion",
+    level: "error",
+    outcome: "failed",
+    durationMs: Date.now() - ingestionStartedAt,
+    ...safeErrorLogFields(err),
+  });
   console.error("Ingestion script crashed:", err instanceof Error ? err.message : err);
   process.exit(1);
 });

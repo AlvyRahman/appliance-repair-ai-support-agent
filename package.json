@@ -16,6 +16,7 @@
     "test:parsers": "tsx scripts/test-order-parsers.ts",
     "test:orders": "node --conditions=react-server --import tsx scripts/test-orders.ts",
     "test:rag": "node --conditions=react-server --import tsx scripts/test-rag-safety.ts",
+    "eval:rag": "node --conditions=react-server --import tsx scripts/evaluate-rag.ts",
     "test:tool-loop": "node --conditions=react-server --import tsx scripts/test-tool-loop.ts",
     "test:handoff": "node --conditions=react-server --import tsx scripts/test-handoff.ts",
     "test:booking": "node --conditions=react-server --import tsx scripts/test-booking.ts",
